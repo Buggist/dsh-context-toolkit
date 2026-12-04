@@ -1,0 +1,5 @@
+# dsh-tool-compact 组合包补丁：把本插件作为一行插入 Loader 树。
+# 行 id 为 tool-compact；停用本组合包（或给这一行 disabled: true）即可完全撤销该工具。
+- insert:
+    - id: tool-compact
+      name: "dsh-tool-compact"

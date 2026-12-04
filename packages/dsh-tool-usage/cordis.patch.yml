@@ -1,0 +1,5 @@
+# dsh-tool-usage 组合包补丁：把本插件作为一行插入 Loader 树。
+# 行 id 为 tool-usage；停用本组合包（或给这一行 disabled: true）即可完全撤销。
+- insert:
+    - id: tool-usage
+      name: "dsh-tool-usage"

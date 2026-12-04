@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Context usage (context_usage)",
+    "description": "Let the agent see its own context usage: three bands (healthy / watch / act), headroom to the act line and to DSH's auto-compaction line, plus the biggest surface nodes. Facts only — never decides for the agent."
+  }
+}

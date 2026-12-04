@@ -1,0 +1,32 @@
+{
+  "name": "dsh-tool-compact",
+  "version": "0.4.2",
+  "private": true,
+  "description": "给 agent 自主压缩上下文的工具：compact_context（预演、保留尾部、折叠区间存档、压缩前记忆落盘、压缩后唤醒、排队状态持久化）",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "lib/index.js",
+    "lib/plan.js",
+    "lib/spill.js",
+    "lib/archive.js",
+    "lib/bridge.js",
+    "lib/memory.js",
+    "lib/wake.js",
+    "lib/state.js",
+    "cordis.patch.yml",
+    "locale/zh.json",
+    "locale/en.json",
+    "README.md"
+  ]
+}

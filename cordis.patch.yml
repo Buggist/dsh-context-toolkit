@@ -1,0 +1,18 @@
+# dsh-context-toolkit 组合包：两个子插件各占一条 Loader 行，
+# 所以在【插件】→ 本组合包详情页里各自拥有一个开关。
+#
+# 两个子插件是独立安装的包（见 package.json 的 file: 依赖），行名必须是包名：
+#   tool-compact  → dsh-tool-compact   compact_context：选段/折叠/存档+骨架/记忆/唤醒/命令桥
+#   tool-usage    → dsh-tool-usage     context_usage：三段水位、最占地方节点、到线理由
+#
+# 它们分工互补：usage 说"多少、为什么该压"，compact 负责"怎么压、压了不丢"。
+# 关掉其中一个，另一个照常工作（compact 少了水位提示，usage 少了压缩入口）。
+#
+# 本包根没有任何运行时行为，只是一个容器（lib/index.js 的 apply 是空的）。
+
+- insert:
+    - id: tool-compact
+      name: dsh-tool-compact
+
+    - id: tool-usage
+      name: dsh-tool-usage

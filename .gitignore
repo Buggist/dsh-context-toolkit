@@ -1,0 +1,3 @@
+node_modules/
+.scratch-pack/
+dists/*.tgz

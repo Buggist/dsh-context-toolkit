@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "自主上下文压缩（compact_context）",
+    "description": "让 agent 自己决定何时把较早历史折叠成摘要：支持预演（dry_run）、保留最近 N token 原文、折叠区间存档（可事后 read/grep 找回）。"
+  }
+}

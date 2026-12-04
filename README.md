@@ -1,0 +1,165 @@
+# dsh-context-toolkit — 上下文管理组合包
+
+把两个插件打成一个 tgz 分发，一次安装同时拿到「看得见」和「压得动」：
+
+| 子插件 | 工具 | 干什么 |
+|---|---|---|
+| `dsh-tool-compact` | `compact_context` | agent 自主压缩：选段 → 折叠 → 叠区原文存档（raw + 骨架誊本 + 层目录）→ 压缩前写记忆 → 压缩后唤醒并验证投递 |
+| `dsh-tool-usage` | `context_usage` | 上下文水位：三段线、最占地方的节点、距离自动压缩线还有多远、以及"线为什么画在这儿" |
+
+两个子插件各自是一条 Loader 行，所以在【插件】页里**各有一个开关**，可以单独关掉。
+
+## 安装
+
+**前置（强烈建议）**：先装 [`dsh-ui-theme-azure`](https://github.com/Buggist/dsh-ui-theme-azure)。
+它的 `plugin-drop` 组件让「把 tgz 拖进 DSH」这一步自动完成登记 + 依赖安装——下面的方式 A
+就依赖它。没装也能用，直接走方式 B。
+
+**方式 A（拖拽，最省事）**：把 `dsh-context-toolkit-<版本>.tgz` 拖进 DSH 的「添加插件」对话框，
+点安装，然后**重启 DSH**。
+
+> 这一步不是 DSH 的原生能力：DSH 本身对"拖进来的 tgz"不做任何事。
+> 是 azure 主题包的 `plugin-drop` 组件接管了「识别包 → 写 profile manifest → 跑 pnpm → 提示重启」。
+> 所以在没装 azure 的机器上，拖拽会**静默无反应**——那时请用方式 B。
+
+**方式 B（脚本，一键，不依赖别的插件）**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+脚本做五件事：找 `DSH_HOME` 和 profile → 备份 `package.json` / `pnpm-lock.yaml` →
+用 node 把组合包登记进 profile（顺手清掉旧的单装 `dsh-tool-compact` / `dsh-tool-usage`）→
+在 profile 里跑 `pnpm install` → 提示重启。
+
+参数：`-ProfileName headless`（默认 desktop）、`-Tarball <路径>`、`-Uninstall`、`-SkipInstall`。
+
+> 为什么要清旧的单装条目：两个子插件以前是分别装的，现在它们在组合包里。
+> 同一个包名如果既被 profile 直接依赖、又被组合包依赖，`node_modules` 会出现两份，
+> Loader 会把同一个工具注册两次。
+
+## 装完验证（重启后，在任意会话里）
+
+1. 让 agent 调 `context_usage` → 能报出「上下文 N tokens / 窗口 1,000,000」即生效；
+2. 让 agent 调 `compact_context`（`dry_run: true`）→ 返回「预演…真压会在本回合结束后执行 /compact」即生效（只算不压，零风险）。
+
+## 三段水位（`context_usage`）
+
+阈值不是写死的 token 数，而是「先给模型定档，再按档折算」——因为同样 1M 窗口，
+不同模型的「腐烂点」能差一倍以上。0.1.4 起自动识别模型，**不需要你填任何数字**：
+
+| 档 | 腐烂点约 | 比例（观察 / 报警） | 1M 窗口下折算成 |
+|---|---|---|---|
+| `high` | 380K | 0.32 / 0.42 | 320K / 420K |
+| `medium`（默认） | 300K | 0.25 / 0.33 | 250K / 330K |
+| `low` | 184K | 0.15 / 0.20 | 150K / 200K |
+
+已收录的模型（按模型 id 的子串匹配，大小写不敏感）：
+
+- `high`：`deepseek-v4.1-flash` / `deepseek-v4-flash` / `deepseek-flash`、`glm-5.2`、`kimi-k3` / `kimi-k2`
+- `medium`：`deepseek-v4-pro`、`claude-opus-4.6` / `4.8`、`gemini-3.1-pro`、`gpt-5.5`
+- `low`：`qwen3.7-max`、`mimo-v2.5-pro`
+
+**认不出的模型一律走 `medium`。** 这是故意的：早压只损失一点上下文，晚压会让模型在腐烂的
+上下文里做错事——猜错要往保守方向猜。
+
+两条线仍然是「绝对上限与窗口比例取小」，再钳到 DSH 自动压缩线的 85%，
+所以 200K 窗口的 high 档是 64K / 84K，不会出现"报警线比窗口还大"。
+
+| 段 | 区间（1M / high 档） | 注入行 | 本意 |
+|---|---|---|---|
+| 健康 | < 320K | `ctx ~25% of 1000K · 145K to act-line` | 不用管 |
+| 观察 | 320K–420K | `… · watch: archive & compact at the next closure point (a later gap may not come)` | 找闭环点，到位就压 |
+| 报警 | ≥ 420K | `… · act: archive memory and compact NOW — rot is already causing bugs` | 立即存档并压缩 |
+
+`context_usage` 的 notes 里会写明「这次用的是哪一档、为什么、比例是多少」，
+不用猜自己处在哪一档。
+
+### 换档 / 精调
+
+在 profile 的 `cordis.patch.yml` 里按行 id 覆盖，改完重启：
+
+```yaml
+- id: tool-usage
+  config:
+    tier: low            # high | medium | low；留空 = 按模型自动识别
+```
+
+想精调就直接覆盖数值（`0` 表示不覆盖）：
+
+```yaml
+- id: tool-usage
+  config:
+    absoluteWatch: 200000
+    absoluteAct: 260000
+    # 也可以只改比例：
+    # watchRatio: 0.20
+    # actRatio: 0.28
+```
+
+### 排障
+
+| 现象 | 原因 | 修法 |
+|---|---|---|
+| `context_usage` 报「窗口未知，三段水位不可用」 | `llm.resolveModelInfo` 没给出 `contextWindow`（模型未声明，或 provider 没暴露） | 在 `tool-usage` 的 `config` 里写死 `window: 1000000`（可选 `reservedOutput`），重启 |
+| 注入行完全不出现 | 同上；或 `inject: false`；或本轮计价还是 0 | 同上；或确认没有关掉注入 |
+| 档位显示 `medium（未收录）` | 模型 id 不在表里 | 用 `tier:` 写死，或把该模型的腐烂点补进 `lib/bands.js` 的 `MODEL_TIERS` |
+
+## 它能做什么 / 不能做什么
+
+**做**（这是两个工具的全部能力，没有隐藏行为）：
+
+- `compact_context`：让 agent **自己决定**什么时候把旧历史折叠成摘要；折叠前可落盘一份记忆笔记；
+  折叠的原文另存一份（`~/.dsh/context-spill/`，raw jsonl + 一行一事件的骨架 + 层目录）；
+  压缩完成后唤醒 agent 并**核对唤醒是否真的进了会话历史**。
+- `context_usage`：报告当前上下文占用、三段水位、最占地方的节点、以及"线为什么画在这儿"。
+
+**不做**（刻意如此，不是没做完）：
+
+- **不会自动压缩**。压不压由 agent 在闭环点判断，插件只报警。
+- **不提供"检索旧会话原文"的工具**。原文在磁盘上、可直接 `read`/`grep`，但没有工具接口——
+  有了"事后能翻回去"，agent 就会倾向不再写记忆笔记。
+- **不动 DSH 自己的会话日志**（那是 append-only 的，压缩之外不该被改写）。
+- **压不动子 agent 的会话**（引擎限制：子会话有自己的上下文，插件拿不到）。
+- **不改模型、不改请求**。它只看得见上下文用量，不参与装配。
+
+## 下载与更新
+
+最新 tgz 在 [Releases](https://github.com/Buggist/dsh-context-toolkit/releases) 页，
+下载 `dsh-context-toolkit-<版本>.tgz` 后按上面的方式 A / B 安装。
+
+更新就是装新版本 + **重启 DSH**：DSH 不支持热重载插件，装完不重启，跑的还是旧代码。
+
+## 目录结构
+
+```
+dsh-context-toolkit/
+  package.json          # 根包：普通版本号 + bundledDependencies，dsh.bundle.patch 指向 cordis.patch.yml
+  cordis.patch.yml      # 把两个子插件插成两条 Loader 行（tool-compact / tool-usage）
+  lib/index.js          # 空 apply（容器包，没有运行时行为）
+  packages/             # 两个子插件的源码快照（发布用；开发在各自的仓库里进行）
+  dists/                # 内嵌的子插件 tgz（文件名不带版本号）+ VERSIONS.md
+  dist/                 # 打好的组合包 tgz
+  tools/build.mjs       # 打包脚本：先打两个子包，再打根包
+  tools/register.mjs    # 改 profile manifest（node 读写 UTF-8，避开 PS 5.1 的 ANSI 坑）
+  install.ps1           # 一键安装 / 卸载
+```
+
+## 重新打包
+
+```powershell
+node tools\build.mjs     # 子包 → dists/，根包 → dist/
+```
+
+`build.mjs` 找子包源目录的顺序：本仓库的 `packages/<名字>/` → 并列的 `..\<名字>\`。
+所以仓库克隆下来就能直接打包，不需要另外两份源码。**根包版本号要手动改** `package.json`
+（pnpm 对同名同版本的 tgz 不会重装）。
+
+## 卸载
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+```
+
+卸载只移除组合包及其 bundles 行，不碰 `~\.dsh\context-spill\` 里的存档与索引
+（那是数据，不是代码；想清就手动删那个目录）。

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent-initiated context compaction (compact_context)",
+    "description": "Lets the agent decide when to fold older history into a summary: dry run, a retained verbatim tail, and an archive of the folded span that can be re-read with read/grep."
+  }
+}
