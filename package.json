@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-toolkit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "DSH 上下文管理组合包：compact_context（agent 自主压缩 + 折叠层档案）+ context_usage（三段水位 + 到线理由），两个子插件各自可单独开闭",
   "type": "module",
@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "dsh-tool-compact": "0.4.2",
-    "dsh-tool-usage": "0.1.4"
+    "dsh-tool-compact": "0.4.3",
+    "dsh-tool-usage": "0.1.5"
   },
   "bundledDependencies": [
     "dsh-tool-compact",

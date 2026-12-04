@@ -43,6 +43,20 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 1. 让 agent 调 `context_usage` → 能报出「上下文 N tokens / 窗口 1,000,000」即生效；
 2. 让 agent 调 `compact_context`（`dry_run: true`）→ 返回「预演…真压会在本回合结束后执行 /compact」即生效（只算不压，零风险）。
 
+两个工具的 notes 里都会有一行 `运行版本：dsh-context-toolkit <版本>（compact … / usage …）· 构建于 …`。
+**它是"到底重启了没"的唯一运行时证据**——装完 tgz 不重启，磁盘上一切都是新的，只有这一行还停在上一个版本。
+
+## 存档是怎么管的
+
+每次折叠都把被折掉的原文另存一层：`compact-<时间>-<会话>.jsonl`（原文）+ 同名 `.md`（一行一个事件的
+骨架，可安全 grep，尾部 `@k` 指回原文第 k 行），并在 `~/.dsh/context-spill/memory/index.md` 末尾的
+「折叠层」表里记一行。**折叠不删任何东西**，所以摘要漏掉的结论总能翻回来。
+
+raw 是这套东西里唯一会自己变大的部分（实测 13 天 109 MB），所以会自动瘦身：
+**最近 3 层保留明文，更老的压成 `.jsonl.gz`**（实测 4.7 : 1，内容一字不差）。
+压缩顺序锁死为「gzip → 解压回比字节 → 一致才删原件」，任何一步失败都保留原文件。
+骨架 `.md` 永远不压——它是日常检索的入口。配置：`retainRawLayers`（保留几层，0 = 全压）、`compressOldLayers`。
+
 ## 三段水位（`context_usage`）
 
 阈值不是写死的 token 数，而是「先给模型定档，再按档折算」——因为同样 1M 窗口，

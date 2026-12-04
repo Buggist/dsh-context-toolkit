@@ -20,6 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import { basename, dirname, join } from 'node:path'
 
 import { uniquePath, writeSpill } from './spill.js'
+import { logicalNameOf, readFirstLine } from './retain.js'
 
 /** 骨架里每个事件摘要的最大字符数。行有上限，grep 才安全。 */
 export const PREVIEW_CHARS = 200
@@ -36,7 +37,8 @@ const LAYER_SECTION_HEAD = [
   '',
   '每次 `compact_context`（或命令桥的 `/compact`）折叠掉的原文都在这里留了一行。',
   '**折叠不会删除任何东西**：DSH 会话日志是 append-only 的，这里只是给「哪一层在哪、讲了什么」编目。',
-  '查法：先 grep 本表定位层 → 打开该层的 `.md` 骨架（一行一个事件，`seq=` 开头）→ 按 `@k` 去 `.jsonl` 第 k 行取原文。',
+  '查法：先 grep 本表定位层 → 打开该层的 `.md` 骨架（一行一个事件，`seq=` 开头）→ 按 `@k` 去该层原文的第 k 行取全文。',
+  '老层的原文可能已压成 `.jsonl.gz`（保留最近几层明文，更老的自动瘦身）；取之前先 gunzip 解压，内容一字不差。',
   '「层」是从本表第一次归档算起的序号（用户自己手敲的 `/compact` 不经过插件，不会出现在这里）；**权威定位是 seq 范围**。',
   '「为什么压」是当时 agent 写下的理由；这一层产出的**摘要正文**在会话日志的 `compaction/summary` 事件里（不在这里存第二份）。',
   '',
@@ -327,14 +329,19 @@ export function writeArchive(options) {
 export function ensureIndex({ dir, indexPath }) {
   if (typeof dir !== 'string' || dir.length === 0) return 0
   if (!existsSync(dir)) return 0
-  const files = readdirSync(dir).filter(name => name.endsWith('.jsonl')).sort()
+  const files = readdirSync(dir)
+    .filter(name => name.startsWith('compact-') && (name.endsWith('.jsonl') || name.endsWith('.jsonl.gz')))
+    .sort()
   let added = 0
   for (const name of files) {
     try {
-      const header = readFileSync(join(dir, name), 'utf8').split('\n')[0]
+      const header = readFirstLine(dir, name)
+      if (header.length === 0) continue
       const meta = JSON.parse(header)
       if (meta && meta.kind === 'dsh-context-spill') {
-        const skeletonName = name.replace(/\.jsonl$/, '.md')
+        // 索引里永远记逻辑名（`.jsonl`），这样同一层的明文/压缩态不会让表分叉。
+        const logical = logicalNameOf(name)
+        const skeletonName = logical.replace(/\.jsonl$/, '.md')
         const wrote = appendLayerRow({
           indexPath,
           row: {
@@ -345,7 +352,7 @@ export function ensureIndex({ dir, indexPath }) {
             tokens: meta.shadowedTokens ?? 0,
             range: `${(meta.range && meta.range.start) ?? '?'}..${(meta.range && meta.range.end) ?? '?'}`,
             reason: meta.reason,
-            rawName: name,
+            rawName: logical,
             skeletonName: existsSync(join(dir, skeletonName)) ? skeletonName : '-',
           },
         })

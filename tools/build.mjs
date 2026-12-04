@@ -87,16 +87,43 @@ mkdirSync(distsDir, { recursive: true })
 if (existsSync(scratch)) rmSync(scratch, { recursive: true, force: true })
 mkdirSync(scratch, { recursive: true })
 
-const versions = []
+const rootManifestPath = join(root, 'package.json')
+const rootManifest = JSON.parse(readFileSync(rootManifestPath, 'utf8').replace(/^\uFEFF/, ''))
+
+// 先读所有子包的版本：build-info.json 要一次性写全（组合包 + 两个子包），
+// 这样插件运行时能报出"这一套是什么"，而不只是"我自己是哪版"。
+const manifests = new Map()
 for (const child of CHILDREN) {
   const manifestPath = join(child.dir, 'package.json')
   if (!existsSync(manifestPath)) throw new Error(`找不到子插件目录：${child.dir}`)
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''))
+  manifests.set(child.package, JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '')))
+}
+const versionOf = name => manifests.get(name)?.version ?? ''
+/** 一次构建只有一个时间戳：两个子包各写各的，会让"构建于"看起来像两次发布。 */
+const builtAt = new Date().toISOString()
+
+const versions = []
+for (const child of CHILDREN) {
+  const manifest = manifests.get(child.package)
   const childDist = join(child.dir, 'dist')
   mkdirSync(childDist, { recursive: true })
   const packed = join(childDist, `${manifest.name}-${manifest.version}.tgz`)
   if (existsSync(packed)) rmSync(packed)
-  npm(['pack', '--pack-destination', childDist], child.dir)
+
+  // 打包前塞一份 build-info.json（它在 package.json 的 files 里，所以会进 tgz）；
+  // 打完立刻删掉，源码目录保持干净（fossil / git 都不该看见它）。
+  const infoPath = join(child.dir, 'lib', 'build-info.json')
+  writeFileSync(infoPath, `${JSON.stringify({
+    toolkit: rootManifest.version,
+    compact: versionOf('dsh-tool-compact'),
+    usage: versionOf('dsh-tool-usage'),
+    builtAt,
+  }, null, 2)}\n`, 'utf8')
+  try {
+    npm(['pack', '--pack-destination', childDist], child.dir)
+  } finally {
+    rmSync(infoPath, { force: true })
+  }
   if (!existsSync(packed)) throw new Error(`npm pack 没产出 ${packed}`)
 
   // 装进 node_modules/<name>：bundledDependencies 靠的就是这个目录。
@@ -113,8 +140,6 @@ for (const child of CHILDREN) {
 }
 
 // 根 package.json 的依赖与 bundledDependencies 跟着子包版本走
-const rootManifestPath = join(root, 'package.json')
-const rootManifest = JSON.parse(readFileSync(rootManifestPath, 'utf8').replace(/^\uFEFF/, ''))
 rootManifest.dependencies = {}
 for (const v of versions) rootManifest.dependencies[v.name] = v.version
 rootManifest.bundledDependencies = versions.map(v => v.name)

@@ -26,6 +26,11 @@ import { ensureIndex, writeArchive } from './archive.js'
 import { indexPath, resolveMemoryDir, writeMemory } from './memory.js'
 import { isFresh, readState } from './state.js'
 import { createBridge } from './bridge.js'
+import { pruneArchives } from './retain.js'
+import { loadVersions, versionNote } from './version.js'
+
+/** 运行版本的说明行；模块加载时读一次（构建信息不会在进程内变化）。 */
+const VERSION_NOTE = versionNote(loadVersions(import.meta.url))
 
 /** 插件标识，与 package.json 的 name 一致。 */
 export const name = 'dsh-tool-compact'
@@ -96,6 +101,10 @@ const DEFAULTS = {
   memoryDir: '',
   /** 是否每轮注入一小段「你可以自主管理记忆」的说明。 */
   announce: true,
+  /** 老层瘦身：最近几层保留明文 raw（更老的压成 .jsonl.gz）。 */
+  retainRawLayers: 3,
+  /** 老层瘦身总开关（false 时一层都不压）。 */
+  compressOldLayers: true,
 }
 
 const DESCRIPTION = [
@@ -215,6 +224,8 @@ function normalizeConfig(config) {
     wakeTailMs: pick('wakeTailMs', DEFAULTS.wakeTailMs),
     memoryDir: pick('memoryDir', DEFAULTS.memoryDir),
     announce: pick('announce', DEFAULTS.announce),
+    retainRawLayers: pick('retainRawLayers', DEFAULTS.retainRawLayers),
+    compressOldLayers: pick('compressOldLayers', DEFAULTS.compressOldLayers),
   }
 }
 
@@ -390,6 +401,7 @@ function createTool(ctx, settings, bridge) {
         : resolveKeepTokens(input.keep_tokens, capacity.window, measurement.totalTokens, settings)
       const plan = selectRange(session, measurement, keepTokens)
       const notes = []
+      if (VERSION_NOTE !== '') notes.push(VERSION_NOTE)
 
       // 输出 schema 是整数标量，统一取整，避免浮点数让输出校验失败。
       const base = {
@@ -582,6 +594,26 @@ function createTool(ctx, settings, bridge) {
         notes.push('存档已在配置中关闭（spill: false）。')
       }
 
+      // 顺手瘦身：新层刚写完，最近几层保留明文，更老的压成 .gz（失败不影响本次压缩）。
+      if (settings.spill && settings.compressOldLayers) {
+        try {
+          const pruned = pruneArchives({
+            dir: resolveSpillDir(settings.spillDir),
+            keepRaw: settings.retainRawLayers,
+            enabled: true,
+          })
+          if (pruned.compressed.length > 0) {
+            notes.push(`老层瘦身：压掉了 ${pruned.compressed.length} 层原文（省 ${Math.round(pruned.savedBytes / 1048576)} MB）；`
+              + `最近 ${settings.retainRawLayers} 层仍保留明文，更老的按需 gunzip 即可，内容一字不差。`)
+          }
+          if (pruned.failed.length > 0) {
+            notes.push(`有 ${pruned.failed.length} 层没能压缩（原件已保留）：${pruned.failed.map(item => item.name).join(', ')}。`)
+          }
+        } catch {
+          // 瘦身是维护动作，失败了不该影响压缩本身。
+        }
+      }
+
       return {
         ...base,
         compacted: true,
@@ -716,6 +748,19 @@ export function apply(ctx, config) {
     })
   } catch {
     // 索引补录失败不该影响工具注册。
+  }
+  // 启动时扫一遍老层：只压「已在层表里」的层不方便判断，改成按层数保留——
+  // 最近 retainRawLayers 层不动，更老的压成 .gz（带解压校验，失败保留原件）。
+  if (settings.compressOldLayers) {
+    try {
+      pruneArchives({
+        dir: resolveSpillDir(settings.spillDir),
+        keepRaw: settings.retainRawLayers,
+        enabled: true,
+      })
+    } catch {
+      // 瘦身失败不该影响工具注册。
+    }
   }
   if (typeof ctx.inject === 'function') {
     ctx.inject(['systemPrompt'], (scope) => {

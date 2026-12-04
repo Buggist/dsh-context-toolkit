@@ -18,6 +18,10 @@ import {
   bandOf, formatContextLine, quantizeHeadroom, quantizePercent, shortTokens, thresholdsForTier, TIERS, TIER_IDS,
   tierEntryFor, DEFAULT_TIER,
 } from './bands.js'
+import { loadVersions, versionNote } from './version.js'
+
+/** 运行版本的说明行；模块加载时读一次（构建信息不会在进程内变化）。 */
+const VERSION_NOTE = versionNote(loadVersions(import.meta.url))
 
 /** 插件标识，与 package.json 的 name 一致。 */
 export const name = 'dsh-tool-usage'
@@ -548,6 +552,7 @@ function createTool(ctx, config) {
           + '三段水位因此不可用，下面只有占用统计，别拿它当水位用。'
           + '修法：在这个 profile 的插件配置里写死 window（可选 reservedOutput）后重启。')
         notes.push(tierNote(tierView))
+        if (VERSION_NOTE !== '') notes.push(VERSION_NOTE)
         return {
           band: 'healthy',
           surfaceTokens,
@@ -586,6 +591,7 @@ function createTool(ctx, config) {
         notes.push(bandRationale({ ...bands, rotPointTokens: tierSpec.rotPointTokens }))
       }
       notes.push(tierNote(tierView))
+      if (VERSION_NOTE !== '') notes.push(VERSION_NOTE)
       if (band === 'act' && serviceOf(ctx, agent, 'compaction') === undefined) {
         const note = compactionNote({
           compactionAvailable: false,

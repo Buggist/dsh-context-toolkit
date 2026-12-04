@@ -126,6 +126,24 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 查法（三步，实测 2 ms / 9 ms / 一次 read）：grep 目录找层 → grep 骨架找 `seq=` 与 `@k` → `read` 原始文件 `offset=k limit=1`。
 思维过程**不展开**（只标 `[reasoning N 字]`）：草稿里有被推翻的假设，要读请显式取。
 
+#### 老层瘦身：`.jsonl` → `.jsonl.gz`（0.4.3 起）
+
+raw 是这套档案里唯一会自己变大的东西。实测 13 天 24 层、**109 MB**，按这个斜率一年约 3 GB。
+所以插件会自动把**最近 3 层之外**的 raw 压成 `.jsonl.gz`：实测 **4.7 : 1**（21.4%），内容一字不差。
+
+- **骨架 `.md` 永远不压**：日常检索走的是它（一行一个事件、可安全 grep），压了反而毁掉唯一好用的入口。
+- **只有 raw 压**：它只在按 `@k` 展开某一条时才用到，低频、精确定位，扛得住"先解压再取行"。
+- **顺序锁死为「先校验、再删原件」**：gzip 到 `.gz.tmp` → 解压回来与原文件逐字节比对（行数也比）→
+  一致才改名为 `.gz` 并删原件。任何一步失败都保留原文件——宁可多占空间，也不能出现"压坏了、原件又没了"。
+- 太小的层（< 64 KB）不压；同名 `.gz` 已存在时不动手；索引里永远记逻辑名 `.jsonl`，所以表不会因为压缩而分叉。
+- 开销：启动时扫一遍目录（毫秒级）+ 每次压缩完顺手算一次，没有常驻定时器。
+
+配置：`retainRawLayers: 3`（保留几层明文，`0` 表示全压）、`compressOldLayers: false`（整个关掉）。
+
+取老层原文：`gunzip -c compact-….jsonl.gz | sed -n '123p'`；PowerShell 里用
+`(New-Object IO.StreamReader((New-Object IO.Compression.GZipStream([IO.File]::OpenRead($f),'Decompress')))).ReadToEnd()`
+或直接让 agent 用 `read`（它认得 `.gz` 层的首行；正文按需解压取第 k 行）。
+
 ## 四、配置
 
 在 profile 的 `cordis.patch.yml` 里按行 id 覆盖：
