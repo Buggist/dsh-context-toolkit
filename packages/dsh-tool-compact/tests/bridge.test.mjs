@@ -7,6 +7,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBridge } from '../lib/bridge.js'
+import { pendingExpectations, resetExpectations } from '../lib/folds.js'
+
+// 诊断日志按 `$DSH_HOME/logs/` 落盘：测试必须改指临时目录，否则每跑一次就往真实日志里
+// 塞一批假记录（`queued /compact for gent-nv2` 这种），以后排障会被带偏。
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'bridge-logs-'))
 
 let checks = 0
 const check = async (name, fn) => { await fn(); checks += 1; console.log(`ok ${checks} - ${name}`) }
@@ -158,6 +163,34 @@ await check('/compact 未注册（execute 返回 undefined）时安静放弃', a
   ctx.emit('agent/status', { agent, status: 'idle' })
   await wait(200)
   assert.equal(ctx.listeners('agent/status'), 0)
+})
+
+await check('执行 /compact 时登记「自己人」身份，结束后撤销登记', async () => {
+  resetExpectations()
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-expect-'))
+  try {
+    let during = null
+    let after = null
+    const session = makeSession('session-g', new Map())
+    const ctx = makeCtx({
+      async execute() {
+        // 补录监听在事件到达时会消费这条登记；这里就地模拟它看到的状态。
+        during = pendingExpectations()
+        return { result: { kind: 'success', text: 'ok' } }
+      },
+    })
+    const bridge = createBridge(ctx, SETTINGS)
+    const agent = { id: 'agent-g' }
+    bridge.queue(agent, { reason: '', spillDir: dir, spill: true, session })
+    assert.equal(pendingExpectations(), 0, '排队期间不该提前登记（排队可能等十分钟，登记会过期）')
+    ctx.emit('agent/status', { agent, status: 'idle' })
+    await wait(250)
+    after = pendingExpectations()
+    assert.equal(during, 1, '执行 /compact 前必须登记，否则补录监听会把它当外部折叠再写一遍')
+    assert.equal(after, 0, '执行完必须撤销登记，否则之后真实的外部折叠会被误判成自己人')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${checks} checks passed`)

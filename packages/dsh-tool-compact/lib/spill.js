@@ -94,7 +94,7 @@ export function writeSpill(options) {
     createdAt: now.toISOString(),
     sessionId: String(session.id ?? ''),
     reason: meta.reason ?? '',
-    note: '这些事件已被 compact_context 折叠进摘要，不再出现在模型的上下文里。'
+    note: '这些事件已被折叠进摘要，不再出现在模型的上下文里。'
       + '用 grep/read 在这份文件里检索被摘要丢掉的细节。',
     shadowedNodes: seqs.length,
     shadowedTokens: meta.shadowedTokens ?? 0,

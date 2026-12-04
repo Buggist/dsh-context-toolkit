@@ -78,6 +78,13 @@ raw 是这套东西里唯一会自己变大的部分（实测 13 天 109 MB）�
 压缩顺序锁死为「gzip → 解压回比字节 → 一致才删原件」，任何一步失败都保留原文件。
 骨架 `.md` 永远不压——它是日常检索的入口。配置：`retainRawLayers`（保留几层，0 = 全压）、`compressOldLayers`。
 
+表里除了插件自己发起的折叠，也记**外部折叠**：用户手敲的 `/compact`、DSH 自己到线时的自动压缩。
+它们的原文一样还在日志里，以前只是没人编目，于是表会出现**层号断档**（表里第 3 层其实是真实第 5 层）
+和**回查漏层**。现在来源写在「为什么压」列（`外部折叠：/compact`、`外部折叠：DSH 到线自动压缩`），
+历史里漏掉的层会在插件第一次见到该会话时补上（那几行标 `（回补）`）。
+回补只扫内存里的会话快照、不解压磁盘上的老会话，也只补该会话**自己**的折叠（子会话不复制父会话的档）。
+配置：`archiveExternalFolds`、`backfillExternalFolds`。
+
 ## 三段水位（`context_usage`）
 
 阈值不是写死的 token 数，而是「先给模型定档，再按档折算」——因为同样 1M 窗口，
@@ -139,6 +146,7 @@ raw 是这套东西里唯一会自己变大的部分（实测 13 天 109 MB）�
 | `context_usage` 报「窗口未知，三段水位不可用」 | `llm.resolveModelInfo` 没给出 `contextWindow`（模型未声明，或 provider 没暴露） | 在 `tool-usage` 的 `config` 里写死 `window: 1000000`（可选 `reservedOutput`），重启 |
 | 注入行完全不出现 | 同上；或 `inject: false`；或本轮计价还是 0 | 同上；或确认没有关掉注入 |
 | 档位显示 `medium（未收录）` | 模型 id 不在表里 | 用 `tier:` 写死，或把该模型的腐烂点补进 `lib/bands.js` 的 `MODEL_TIERS` |
+| 折叠层表里没出现「外部折叠」的行 | 那一刻确实没有外部折叠；或 `archiveExternalFolds: false` | 先看诊断日志 `logs\tool-compact-bridge.log`：桌面版在 `~\.dsh\profiles\desktop\logs\`（`DSH_HOME` 没设时按进程工作目录解析，不是 `~\.dsh\logs`）；有 `backfilled N external layer(s)` 就说明回补跑了 |
 
 ## 它能做什么 / 不能做什么
 

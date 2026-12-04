@@ -144,6 +144,27 @@ raw 是这套档案里唯一会自己变大的东西。实测 13 天 24 层、**
 `(New-Object IO.StreamReader((New-Object IO.Compression.GZipStream([IO.File]::OpenRead($f),'Decompress')))).ReadToEnd()`
 或直接让 agent 用 `read`（它认得 `.gz` 层的首行；正文按需解压取第 k 行）。
 
+#### 外部折叠也进表（0.4.4 起）
+
+表以前只记**插件自己发起**的折叠（`compact_context`、命令桥排队的 `/compact`）。另外两条路会折掉历史却不经过插件——
+用户（或别的插件、脚本）手敲的 `/compact`，以及 DSH 自己到线时的自动压缩。它们的原文同样留在日志里，
+只是没人编目，于是表会出现两种病：**层号断档**（表里第 4 层其实是真实第 6 层）和**回查漏层**
+（表是唯一入口，没进表的历史等于找不到）。现在这两条路都会补进来，来源写在「为什么压」列：
+
+| 来源 | 「为什么压」列 | 怎么认出来的 |
+|---|---|---|
+| 用户/脚本执行 `/compact` | `外部折叠：用户或脚本执行 /compact（不经过插件）` | 摘要事件带 `sourceCommandId`，且不在插件登记本里 |
+| DSH 到线自动压缩 | `外部折叠：DSH 到线自动压缩` | 摘要事件没有 `sourceCommandId` |
+| 历史里漏掉的 | 上面两种 + `（回补）` | 进程第一次见到该会话时扫内存快照补上 |
+
+去重有三道，缺一道就会出现"一次折叠两行"：**登记本**（插件自己压之前登记，补录监听在册就跳过并消费）、
+**seq 范围**（同会话同范围只写一行，`appendLayerRow` 层兜底）、**原始文件名**。
+所以"实时补录"和"回补"撞车、或重启后重放同一条摘要事件，都不会写出第二份。
+
+边界（免得误会）：回补只补**这个进程真的打开过**的会话——它读 `session.snapshotEvents()`，
+不解压磁盘上的老会话文件；而且只补该会话**自己**的折叠，子会话从父会话 fork 来的历史不复制一份
+（否则每个子会话都要复制几 MB 的档）。每个会话每轮最多补 8 层，剩下的下一轮继续。
+
 ## 四、配置
 
 在 profile 的 `cordis.patch.yml` 里按行 id 覆盖：
@@ -155,6 +176,8 @@ raw 是这套档案里唯一会自己变大的东西。实测 13 天 24 层、**
     minKeepTokens: 16384  # 默认 8192
     spill: true           # 是否存档被折叠的原文
     spillDir: ""          # 默认 $DSH_HOME/context-spill
+    archiveExternalFolds: true   # 外部折叠（手敲 /compact、DSH 自动压缩）也写档并进表
+    backfillExternalFolds: true  # 首次见到某会话时回补它历史上漏掉的层
 ```
 
 ## 五、设计取舍（为什么是「立即压」）
@@ -260,9 +283,12 @@ dsh --profile _tgztest --json "Call compact_context with dry_run=true."
 - `lib/spill.js` — 折叠区间存档（原始事件）
 - `lib/archive.js` — 折叠层档案：骨架誊本 + 索引编目（0.4.0）
 - `lib/bridge.js` — 命令桥（桌面 / Web profile 的 `/compact` 排队）
+- `lib/external.js` — 外部折叠补录：手敲 `/compact` / DSH 自动压缩也进表（0.4.4）
+- `lib/folds.js` — 「这次折叠是我发起的」登记本（区分来源、防重复写档）
+- `lib/diag.js` — 诊断日志（命令桥与补录监听共用一份）
 - `lib/memory.js` — 压缩前记忆落盘 + 记忆索引
 - `lib/wake.js` — 压缩后唤醒与投递验证
 - `lib/state.js` — 排队状态持久化
-- `tests/*.test.mjs` — 71 项单元测试（`node tests/<name>.test.mjs`）
+- `tests/*.test.mjs` — 110 项单元测试（`node tests/<name>.test.mjs`）
 - `HANDOFF.md` — 架构、源码位置、踩坑与测试方法
 - `dist/` — `npm pack` 产出的 tgz（不纳入版本管理）

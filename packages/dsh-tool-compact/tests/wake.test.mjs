@@ -11,6 +11,10 @@ import { assertWakeSource, buildWakeText, describeWakeFailure, startWakeWatch, w
 import { addEntry, parkEntry, readState, recordWakeFailure, removeEntry } from '../lib/state.js'
 import { createBridge } from '../lib/bridge.js'
 
+// 这个文件会建命令桥，而命令桥的诊断日志按 `$DSH_HOME/logs/` 落盘：
+// 改指临时目录，免得每次跑测试都往真实日志里写假记录。
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'wake-logs-'))
+
 let checks = 0
 const check = async (name, fn) => { await fn(); checks += 1; console.log(`ok ${checks} - ${name}`) }
 const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms))

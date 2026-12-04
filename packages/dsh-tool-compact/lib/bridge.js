@@ -12,9 +12,9 @@
  * @module dsh-tool-compact/bridge
  */
 
-import { appendFileSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { writeArchive } from './archive.js'
+import { createLogger } from './diag.js'
+import { clearExpect, expectFold } from './folds.js'
 import { indexPath, resolveMemoryDir } from './memory.js'
 import { resolveSpillDir } from './spill.js'
 import { addEntry, clearWakeFailure, parkEntry, recordWakeFailure, removeEntry } from './state.js'
@@ -86,29 +86,8 @@ export function createBridge(ctx, settings) {
    */
   const events = (ctx !== null && typeof ctx === 'object' && ctx.root) ? ctx.root : ctx
 
-  /** 诊断日志落盘（ctx.logger 在桌面里看不到，只能自己写文件）。 */
-  function logFile() {
-    const home = process.env.DSH_HOME && process.env.DSH_HOME.trim().length > 0
-      ? process.env.DSH_HOME.trim()
-      : '.'
-    return join(home, 'logs', 'tool-compact-bridge.log')
-  }
-
-  /** 写日志：同时给 logger 和文件；任一失败都不影响主流程。 */
-  function log(message) {
-    try {
-      if (ctx.logger && typeof ctx.logger.info === 'function') ctx.logger.info(`tool-compact bridge: ${message}`)
-    } catch {
-      // 忽略
-    }
-    try {
-      const path = logFile()
-      mkdirSync(join(path, '..'), { recursive: true })
-      appendFileSync(path, `${new Date().toISOString()} ${message}\n`, 'utf8')
-    } catch {
-      // 忽略
-    }
-  }
+  /** 诊断日志落盘（ctx.logger 在桌面里看不到，只能自己写文件）；与补录监听共用一份实现。 */
+  const log = createLogger(ctx, 'tool-compact bridge')
 
   /**
    * 排队一次 `/compact`。
@@ -140,10 +119,17 @@ export function createBridge(ctx, settings) {
     const controller = new AbortController()
     const disposers = []
     let timeoutTimer = null
+    /**
+     * 「这次折叠是我发起的」登记凭证。补录监听（external.js）靠它避免把自己人的折叠
+     * 再写一遍；没有这条登记时它会把 `/compact` 当成外部折叠。执行失败/超时必须撤销，
+     * 否则会把之后一次真实的外部折叠永久性地误判成自己人。
+     */
+    let foldToken
 
     const cleanup = () => {
       if (state.disposed) return
       state.disposed = true
+      if (foldToken !== undefined) clearExpect(sessionId, foldToken)
       if (timeoutTimer !== null) clearTimeout(timeoutTimer)
       for (const dispose of disposers) {
         try { dispose() } catch { /* 已失效 */ }
@@ -184,6 +170,9 @@ export function createBridge(ctx, settings) {
 
     /** 真正执行 `/compact`，必要时重试。每条退出路径都要留下 outcome。 */
     const attempt = async () => {
+      // 登记放在"即将执行"这一刻，而不是排队那一刻：排队可能要等十分钟，
+      // 登记过期后这次 `/compact` 就会被补录监听误当成外部折叠。
+      if (settings.spill !== false && options.spill !== false) foldToken = expectFold(sessionId)
       const commands = typeof ctx.get === 'function' ? ctx.get('commands') : undefined
       if (commands === undefined || typeof commands.execute !== 'function') {
         state.outcome = { ok: false, text: 'commands 服务不可用，无法执行 /compact' }

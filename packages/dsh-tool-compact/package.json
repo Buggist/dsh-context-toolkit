@@ -1,8 +1,8 @@
 {
   "name": "dsh-tool-compact",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
-  "description": "给 agent 自主压缩上下文的工具：compact_context（预演、保留尾部、折叠区间存档、压缩前记忆落盘、压缩后唤醒、排队状态持久化）",
+  "description": "给 agent 自主压缩上下文的工具：compact_context（预演、保留尾部、折叠区间存档、压缩前记忆落盘、压缩后唤醒、排队状态持久化、外部折叠补录）",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -21,6 +21,9 @@
     "lib/spill.js",
     "lib/archive.js",
     "lib/bridge.js",
+    "lib/diag.js",
+    "lib/external.js",
+    "lib/folds.js",
     "lib/memory.js",
     "lib/wake.js",
     "lib/state.js",

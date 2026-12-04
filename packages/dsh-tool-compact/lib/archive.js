@@ -35,11 +35,11 @@ export const LAYER_SECTION = '## 折叠层（archive layers）'
 const LAYER_SECTION_HEAD = [
   LAYER_SECTION,
   '',
-  '每次 `compact_context`（或命令桥的 `/compact`）折叠掉的原文都在这里留了一行。',
+  '每次折叠掉的原文都在这里留了一行：插件发起的（`compact_context`、命令桥的 `/compact`）和外部发起的（手敲 `/compact`、DSH 到线自动压缩）都算。',
   '**折叠不会删除任何东西**：DSH 会话日志是 append-only 的，这里只是给「哪一层在哪、讲了什么」编目。',
   '查法：先 grep 本表定位层 → 打开该层的 `.md` 骨架（一行一个事件，`seq=` 开头）→ 按 `@k` 去该层原文的第 k 行取全文。',
   '老层的原文可能已压成 `.jsonl.gz`（保留最近几层明文，更老的自动瘦身）；取之前先 gunzip 解压，内容一字不差。',
-  '「层」是从本表第一次归档算起的序号（用户自己手敲的 `/compact` 不经过插件，不会出现在这里）；**权威定位是 seq 范围**。',
+  '「层」是从本表第一次归档算起的序号；来源写在「为什么压」列（外部折叠会标 `外部折叠：`，补录的再加 `（回补）`）。**权威定位是 seq 范围**。',
   '「为什么压」是当时 agent 写下的理由；这一层产出的**摘要正文**在会话日志的 `compaction/summary` 事件里（不在这里存第二份）。',
   '',
   '| 时间 | 会话 | 层 | 条数 | tokens | seq 范围 | 为什么压 | 原始文件 | 骨架 |',
@@ -200,7 +200,38 @@ function cell(text) {
 }
 
 /**
- * 保证索引文件里有折叠层表；表永远在文件末尾。
+ * 表头说明里"以前是真的、现在变假了"的句子，以及它们的当前写法。
+ *
+ * 老索引文件不会因为升级而重写，所以「用户手敲的 `/compact` 不会出现在这里」这种
+ * 现在已经不成立的说明会一直留在用户的 index.md 里，被 agent 当成事实读进去。
+ * 每次建表/补行时顺手替换掉（纯字符串替换，命中才写盘，幂等）。
+ */
+const HINT_MIGRATIONS = [
+  [
+    '每次 `compact_context`（或命令桥的 `/compact`）折叠掉的原文都在这里留了一行。',
+    '每次折叠掉的原文都在这里留了一行：插件发起的（`compact_context`、命令桥的 `/compact`）和外部发起的（手敲 `/compact`、DSH 到线自动压缩）都算。',
+  ],
+  [
+    '「层」是从本表第一次归档算起的序号（用户自己手敲的 `/compact` 不经过插件，不会出现在这里）；**权威定位是 seq 范围**。',
+    '「层」是从本表第一次归档算起的序号；来源写在「为什么压」列（外部折叠会标 `外部折叠：`，补录的再加 `（回补）`）。**权威定位是 seq 范围**。',
+  ],
+]
+
+/**
+ * 把老表头里已经过时的说明换成现在的措辞。
+ * @param text - 索引文件全文。
+ * @returns 替换后的全文；没有命中就原样返回。
+ */
+function migrateHints(text) {
+  let out = text
+  for (const [from, to] of HINT_MIGRATIONS) {
+    if (out.includes(from)) out = out.replace(from, to)
+  }
+  return out
+}
+
+/**
+ * 保证索引文件里有折叠层表；表永远排在文件末尾。
  * @param indexPath - 索引文件路径。
  * @returns 是否新建了表。
  */
@@ -211,14 +242,21 @@ export function ensureLayerSection(indexPath) {
     return true
   }
   const text = readFileSync(indexPath, 'utf8')
-  if (text.includes(LAYER_SECTION)) return false
+  if (text.includes(LAYER_SECTION)) {
+    const migrated = migrateHints(text)
+    if (migrated !== text) writeFileSync(indexPath, migrated, { encoding: 'utf8' })
+    return false
+  }
   const glue = text.endsWith('\n') ? '\n' : '\n\n'
   appendFileSync(indexPath, `${glue}${LAYER_SECTION_HEAD}\n`, { encoding: 'utf8' })
   return true
 }
 
 /**
- * 追加一行折叠层记录。重复（同原始文件）会被忽略。
+ * 追加一行折叠层记录。重复的层（同原始文件、或同会话同 seq 范围）会被忽略。
+ *
+ * 第二道去重（seq 范围）是给「同一次折叠被两条路径各写一遍」兜底用的：
+ * 实时补录、回补、工具自己写档三条路径都有可能撞车，而 seq 范围才是层的权威身份。
  * @param options - `{ indexPath, row }`。
  * @returns 是否写入。
  */
@@ -227,6 +265,9 @@ export function appendLayerRow({ indexPath, row }) {
   const text = readFileSync(indexPath, 'utf8')
   if (row.rawName && text.includes(`| ${row.rawName} |`)) return false
   const range = Number(row.missing) > 0 ? `${row.range}（缺 ${row.missing}）` : row.range
+  // 比较用的是**不带**「（缺 N）」后缀的原始范围，`layerRanges` 也给的是这一种。
+  const bareRange = String(row.range ?? '').trim()
+  if (row.sessionId && bareRange.length > 0 && layerRanges(indexPath, row.sessionId).has(bareRange)) return false
   const line = `| ${cell(row.createdAt)} | ${cell(row.sessionId)} | ${cell(row.layer)} `
     + `| ${cell(row.nodes)} | ${cell(Number(row.tokens ?? 0).toLocaleString('en-US'))} `
     + `| ${cell(range)} | ${cell(previewOf(row.reason, 90))} | ${cell(row.rawName)} | ${cell(row.skeletonName ?? '-')} |\n`
@@ -255,6 +296,36 @@ export function layerCount(indexPath, sessionId) {
     return 0
   }
 }
+
+/**
+ * 某会话已经在表里的 seq 范围集合，形如 `Set{'8..103', '111..221'}`。
+ *
+ * 补录时要靠它去重：同一层可能被"实时补录"写一次、"回补"又扫到一次，
+ * 两张表（记忆笔记 / 折叠层表）上半部分的干扰行也必须排除，所以只从表头切起。
+ * 范围单元格可能带「（缺 N）」后缀，比较前去掉。
+ * @param indexPath - 索引文件路径。
+ * @param sessionId - 会话 id。
+ * @returns 范围字符串集合。
+ */
+export function layerRanges(indexPath, sessionId) {
+  const ranges = new Set()
+  try {
+    const text = readFileSync(indexPath, 'utf8')
+    const start = text.indexOf(LAYER_SECTION)
+    if (start < 0) return ranges
+    const needle = `| ${sessionId} |`
+    for (const line of text.slice(start).split('\n')) {
+      if (!line.startsWith('| ') || !line.includes(needle)) continue
+      // | 时间 | 会话 | 层 | 条数 | tokens | seq 范围 | … → split 后范围在第 6 格。
+      const range = String(line.split('|')[6] ?? '').split('（')[0].trim()
+      if (/^\d+\.\.\d+$/.test(range)) ranges.add(range)
+    }
+  } catch {
+    // 索引读不到就是空集合：宁可多写一层，也不要漏掉真实折叠。
+  }
+  return ranges
+}
+
 
 /**
  * 写出一层档案：原始事件 + 骨架 + 索引一行。

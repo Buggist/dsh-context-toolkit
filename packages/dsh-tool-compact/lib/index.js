@@ -26,6 +26,9 @@ import { ensureIndex, writeArchive } from './archive.js'
 import { indexPath, resolveMemoryDir, writeMemory } from './memory.js'
 import { isFresh, readState } from './state.js'
 import { createBridge } from './bridge.js'
+import { createLogger } from './diag.js'
+import { createExternalFoldWatcher } from './external.js'
+import { clearExpect, expectFold } from './folds.js'
 import { pruneArchives } from './retain.js'
 import { loadVersions, versionNote } from './version.js'
 
@@ -105,6 +108,10 @@ const DEFAULTS = {
   retainRawLayers: 3,
   /** 老层瘦身总开关（false 时一层都不压）。 */
   compressOldLayers: true,
+  /** 把**外部**折叠（手敲 /compact、DSH 到线自动压缩）也编进折叠层表。 */
+  archiveExternalFolds: true,
+  /** 第一次见到某个会话时，回补它历史上漏掉的外部折叠（只扫内存快照，一次性）。 */
+  backfillExternalFolds: true,
 }
 
 const DESCRIPTION = [
@@ -226,6 +233,8 @@ function normalizeConfig(config) {
     announce: pick('announce', DEFAULTS.announce),
     retainRawLayers: pick('retainRawLayers', DEFAULTS.retainRawLayers),
     compressOldLayers: pick('compressOldLayers', DEFAULTS.compressOldLayers),
+    archiveExternalFolds: pick('archiveExternalFolds', DEFAULTS.archiveExternalFolds),
+    backfillExternalFolds: pick('backfillExternalFolds', DEFAULTS.backfillExternalFolds),
   }
 }
 
@@ -545,12 +554,19 @@ function createTool(ctx, settings, bridge) {
         notes.push('这次没有记忆存档：折叠后只剩摘要，想留住关键结论请下次带 memory 参数。')
       }
 
+      // 先登记"这次折叠是我发起的"：外部折叠补录监听（external.js）靠它区分来源，
+      // 否则他会把这次自己的折叠再写一遍存档。失败时要撤销，见下面的 catch。
+      const foldToken = settings.spill ? expectFold(session.id) : undefined
       let result
       try {
         result = await compaction.compactRegion(plan.start, plan.end, agent, exec.signal)
       } catch (error) {
+        if (foldToken !== undefined) clearExpect(session.id, foldToken)
         throw classifyFailure(error)
       }
+      // 事件在 `compactRegion` 内已经发出来了，登记通常已被消费；这里只是兜底，
+      // 免得登记残留到 TTL 结束前把一次真实的外部折叠误判成自己人。
+      if (foldToken !== undefined) clearExpect(session.id, foldToken)
 
       let afterTokens = 0
       try {
@@ -740,6 +756,10 @@ export function apply(ctx, config) {
   const settings = normalizeConfig(config)
   const bridge = createBridge(ctx, settings)
   ctx.tools.register(createTool(ctx, settings, bridge))
+  // 外部折叠（手敲 /compact、DSH 到线自动压）也要进折叠层表，否则表会出现层号断档。
+  // 监听挂在根作用域；它随插件的 cordis scope 一起回收，不需要手动摘（与命令桥的
+  // `agent/status` 监听同一个规矩：谁注册在 ctx 上，谁跟着 ctx 走）。
+  createExternalFoldWatcher(ctx, settings, createLogger(ctx, 'tool-compact external'))
   // 给"这个功能出现之前就存在"的档案补上目录行（只读每份文件的首行，很便宜）。
   try {
     ensureIndex({

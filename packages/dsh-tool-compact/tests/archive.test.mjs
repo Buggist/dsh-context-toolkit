@@ -122,12 +122,12 @@ check('writeArchive：写原始 + 骨架 + 索引一行', () => {
     assert.match(indexText, /## 折叠层/)
     assert.match(indexText, /测试压缩/)
     assert.match(indexText, /session-abc/)
-    // 再压一层：层号自增，行数 +1
+    // 再压一层：层号自增，行数 +1（范围必须不同——同一 seq 范围只可能是同一次折叠）
     writeArchive({
       dir,
       session,
       seqs: [1, 2],
-      meta: { createdAt: '2026-11-24T01:00:00.000Z', reason: '第二层', shadowedTokens: 5, start: 1, end: 2 },
+      meta: { createdAt: '2026-11-24T01:00:00.000Z', reason: '第二层', shadowedTokens: 5, start: 3, end: 4 },
       indexPath: index,
     })
     const rows = readFileSync(index, 'utf8').split('\n').filter(line => line.startsWith('| ') && line.includes('session-abc'))
@@ -138,7 +138,39 @@ check('writeArchive：写原始 + 骨架 + 索引一行', () => {
   }
 })
 
-check('appendLayerRow：同一份原始文件不会重复入目录', () => {
+check('ensureLayerSection：老索引里那句「手敲的 /compact 不会出现在这里」会被改写', () => {
+  const dir = temp('archive-migrate-')
+  try {
+    const index = join(dir, 'index.md')
+    // 0.4.3 及以前写下的表头：这句话现在是假的了。
+    const legacy = [
+      '# Memory index',
+      '',
+      '## 折叠层（archive layers）',
+      '',
+      '每次 `compact_context`（或命令桥的 `/compact`）折叠掉的原文都在这里留了一行。',
+      '「层」是从本表第一次归档算起的序号（用户自己手敲的 `/compact` 不经过插件，不会出现在这里）；**权威定位是 seq 范围**。',
+      '',
+      '| 时间 | 会话 | 层 | 条数 | tokens | seq 范围 | 为什么压 | 原始文件 | 骨架 |',
+      '|---|---|---|---|---|---|---|---|---|',
+      '| 2026-11-22T16:59:26.167Z | session-old | 1 | 26 | 8,531 | 8..103 | old | compact-a.jsonl | compact-a.md |',
+      '',
+    ].join('\n')
+    writeFileSync(index, legacy, 'utf8')
+    ensureLayerSection(index)
+    const text = readFileSync(index, 'utf8')
+    assert.ok(!text.includes('不会出现在这里'), '过时说明必须被换掉')
+    assert.match(text, /外部折叠会标/)
+    assert.match(text, /session-old/, '老行不能动')
+    // 幂等：再跑一次不该再改
+    ensureLayerSection(index)
+    assert.equal(readFileSync(index, 'utf8'), text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+check('appendLayerRow：同一份原始文件、或同会话同 seq 范围，都不会重复入目录', () => {
   const dir = temp('archive-dup-')
   try {
     const index = join(dir, 'index.md')
@@ -154,7 +186,14 @@ check('appendLayerRow：同一份原始文件不会重复入目录', () => {
       skeletonName: 'compact-1.md',
     }
     assert.equal(appendLayerRow({ indexPath: index, row }), true)
-    assert.equal(appendLayerRow({ indexPath: index, row }), false)
+    assert.equal(appendLayerRow({ indexPath: index, row }), false, '同原始文件要拒绝')
+    // 换一个文件名：同一次折叠被两条路径各写一遍的情况，靠 seq 范围也要拒绝。
+    assert.equal(appendLayerRow({ indexPath: index, row: { ...row, layer: 2, rawName: 'compact-2.jsonl' } }), false,
+      '同会话同范围必须拒绝（否则一次折叠会在表里出现两行）')
+    // 别的会话同样的范围不算重复。
+    assert.equal(appendLayerRow({ indexPath: index, row: { ...row, sessionId: 'session-other', rawName: 'compact-3.jsonl' } }), true)
+    // 带「缺 N」后缀的范围也要认得出来是同一层。
+    assert.equal(appendLayerRow({ indexPath: index, row: { ...row, range: '1..2', missing: 2, rawName: 'compact-4.jsonl' } }), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
