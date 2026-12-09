@@ -10,7 +10,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { inject, serviceOf } from '../lib/index.js'
+import { inject, routeOf, serviceOf } from '../lib/index.js'
 
 let passed = 0
 
@@ -68,6 +68,31 @@ check('agent.ctx 的 get 抛错时不崩，退回全局', () => {
   const ctx = fakeContext({ compaction: globalCompaction })
   const agent = { ctx: { get: () => undefined } }
   assert.equal(serviceOf(ctx, agent, 'compaction'), globalCompaction)
+})
+
+check('0.2.2：model.current() 的路由优先于 options', () => {
+  const agent = {
+    options: { provider: 'p', model: 'deepseek-v4-pro' },
+    model: { current: () => ({ provider: 'p', model: 'deepseek-flash' }) },
+  }
+  assert.deepEqual(routeOf(agent), { provider: 'p', model: 'deepseek-flash' })
+})
+
+check('0.2.0：没有 model 时读 options', () => {
+  assert.deepEqual(routeOf({ options: { provider: 'p', model: 'deepseek-flash' } }), {
+    provider: 'p', model: 'deepseek-flash',
+  })
+})
+
+check('current() 无值或抛错时回退 options', () => {
+  assert.deepEqual(routeOf({
+    options: { provider: 'p', model: 'm' },
+    model: { current: () => undefined },
+  }), { provider: 'p', model: 'm' })
+  assert.deepEqual(routeOf({
+    options: { provider: 'p', model: 'm' },
+    model: { current: () => { throw new Error('projection unavailable') } },
+  }), { provider: 'p', model: 'm' })
 })
 
 console.log(`\n${passed} checks passed`)

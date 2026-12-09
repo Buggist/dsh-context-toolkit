@@ -75,10 +75,29 @@ function npm(args, cwd) {
   throw new Error('找不到 npm-cli.js；请在 PATH 上装一个带 npm 的 node 后重试。')
 }
 
+/**
+ * 找 tar 可执行文件。
+ *
+ * PATH 上的第一个 `tar` 不一定是 Windows 自带的那个：装了 Git for Windows 时
+ * `Git\usr\bin\tar.exe`（GNU tar 的 MSYS 版）常排在前面，它把 `C:\…` 当成**远程主机名**
+ * （报 `Cannot connect to C: resolve failed`），于是绝对路径解包全部失败。
+ * 所以 Windows 上优先用 System32 里的 bsdtar（认盘符），找不到才退回 PATH。
+ * @returns tar 的命令名或绝对路径。
+ */
+function findTar() {
+  if (process.platform === 'win32') {
+    const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+    if (existsSync(system)) return system
+  }
+  return 'tar'
+}
+
+const TAR = findTar()
+
 /** 解 tarball 到目标目录（tar 在 Windows 10+ 自带）。 */
 function untar(tarball, destination) {
   mkdirSync(destination, { recursive: true })
-  run('tar', ['-xzf', tarball, '-C', destination], dirname(tarball))
+  run(TAR, ['-xzf', tarball, '-C', destination], dirname(tarball))
 }
 
 mkdirSync(outDir, { recursive: true })

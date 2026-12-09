@@ -2,7 +2,7 @@
 
 给 DSH 的 agent 一个**自主触发上下文压缩**的接口：工具 `compact_context`。
 
-> 背景：DSH 本体（0.2.0-rc.2）里压缩只能由人 `/compact` 或压力触发。模型没有任何表达
+> 背景：DSH 本体（0.2.0-rc.2 ～ 0.2.2-rc.5）里压缩只能由人 `/compact` 或压力触发。模型没有任何表达
 > 「这段探索可以收了」的手段——`DSH-上下文压缩逻辑分析.md` 第 7 节 C4 把这条列为缺失能力。
 > 本插件把它补上，且不改 DSH 本体。
 >
@@ -67,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 卸载：`link:` 装的用 `.\install.ps1 -Uninstall`；tgz 装的在【插件】页卸掉，然后重启。
 
-### ⚠️ 桌面/Web profile 的限制（0.2.0-rc.2，实测结论）
+### ⚠️ 桌面/Web profile 的限制（0.2.0-rc.2 ～ 0.2.2-rc.5，实测结论）
 
 桌面 profile 是 **web 组合**，它把 agent 平面整体挪进了「agent 预设」：
 

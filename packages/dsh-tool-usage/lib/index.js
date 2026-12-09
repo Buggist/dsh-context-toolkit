@@ -188,18 +188,45 @@ function normalizeConfig(config) {
 }
 
 /**
+ * 解析 agent 当前模型路由。
+ *
+ * DSH 0.2.1 起，会话可以用 `agent.model.select()` 持久记录模型选择；
+ * `agent.options.provider/model` 只是「还没有选择或请求记录」时的回退值。
+ * 所以 0.2.2 上必须优先读 `agent.model.current()`，否则用户中途换模型后，
+ * 水位仍按启动时的默认模型算档位。0.2.0-rc.2 没有 `agent.model`，自然走回退。
+ * @param agent - 调用方 agent。
+ * @returns `{ provider, model }`，取不到时字段为 undefined。
+ */
+export function routeOf(agent) {
+  const options = (agent && agent.options) || {}
+  const model = agent && agent.model
+  if (model !== null && model !== undefined && typeof model.current === 'function') {
+    try {
+      const selection = model.current()
+      if (selection !== null && selection !== undefined
+        && typeof selection.provider === 'string' && typeof selection.model === 'string') {
+        return { provider: selection.provider, model: selection.model }
+      }
+    } catch {
+      // 投影不可用时退回 options，报数不因读路由失败而中断。
+    }
+  }
+  return { provider: options.provider, model: options.model }
+}
+
+/**
  * 这次用哪一档，以及为什么。
  *
  * 优先级：配置里写死的 tier > 按模型 id 查表 > 保守默认（medium）。
  * 走保守默认的理由是不对称性：早压只损失一点上下文，晚压会让模型在腐烂的上下文里做错事。
- * @param agent - 调用方 agent（读 `options.provider/model`）。
+ * @param agent - 调用方 agent（读当前模型路由）。
  * @param config - 规整后的配置。
  * @returns `{ tier, source, model, provider, matched }`。
  */
 export function resolveTier(agent, config) {
-  const options = (agent && agent.options) || {}
-  const model = typeof options.model === 'string' ? options.model : ''
-  const provider = typeof options.provider === 'string' ? options.provider : ''
+  const route = routeOf(agent)
+  const model = typeof route.model === 'string' ? route.model : ''
+  const provider = typeof route.provider === 'string' ? route.provider : ''
   if (config !== undefined && config !== null && config.tier !== '' && config.tier !== undefined) {
     return { tier: config.tier, source: 'config', model, provider, matched: null }
   }
@@ -243,8 +270,8 @@ function bandOverrides(config) {
 
 /** 一个 agent 的路线键（provider/model）。 */
 function routeKey(agent) {
-  const options = (agent && agent.options) || {}
-  return `${String(options.provider ?? '?')}/${String(options.model ?? '?')}`
+  const route = routeOf(agent)
+  return `${String(route.provider ?? '?')}/${String(route.model ?? '?')}`
 }
 
 /**
@@ -261,8 +288,7 @@ async function resolveCapacity(ctx, agent, signal, config) {
   }
   const llm = serviceOf(ctx, agent, 'llm')
   const options = (agent && agent.options) || {}
-  const provider = options.provider
-  const model = options.model
+  const { provider, model } = routeOf(agent)
   if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return undefined
   if (typeof provider !== 'string' || typeof model !== 'string') return undefined
   try {

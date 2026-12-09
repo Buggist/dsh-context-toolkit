@@ -59,6 +59,15 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 > 同一个包名如果既被 profile 直接依赖、又被组合包依赖，`node_modules` 会出现两份，
 > Loader 会把同一个工具注册两次。
 
+## 兼容性
+
+面向 **DSH 0.2.0-rc.2 ～ 0.2.2-rc.5**（`engines.dsh: ">=0.2.0-rc.2 <0.3.0"`）：
+
+- **0.2.2**：按会话当前的模型选择（`agent.model.current()`）解析窗口与档位。用户在会话中途
+  换模型后，`compact_context` 和 `context_usage` 跟着新模型走，不再沿用启动时的默认值。
+- **0.2.0-rc.2**：旧版 Agent 没有 `model` 接口，自动回退 `agent.options`，行为与 1.3.0 相同。
+- 两个版本用到的其余插件接口签名一致，无需按版本分叉代码。
+
 ## 装完验证（重启后，在任意会话里）
 
 1. 让 agent 调 `context_usage` → 能报出「上下文 N tokens / 窗口 1,000,000」即生效；

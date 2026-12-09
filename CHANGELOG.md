@@ -3,6 +3,25 @@
 版本号是**组合包**的版本号；括号里是内嵌的两个子插件版本。
 升级方式都一样：装新 tgz → **重启 DSH**（DSH 不支持热重载插件）。
 
+## 1.4.0 — 2026-12-08（compact 0.4.5 / usage 0.1.6）
+
+### 兼容
+
+- **适配 DSH 0.2.2-rc.5 的会话级模型选择**。0.2.1 起，用户在会话中途换模型会记录成
+  持久选择（`agent.model.current()`），而 `agent.options.provider/model` 退化为
+  「还没有选择或请求记录」时的回退值。两个工具原来只读 `options`，换模型后仍按启动时的
+  默认模型算窗口 / 档位；现在统一先读 `agent.model.current()`，读不到再回退 `options`。
+- 同一份代码继续兼容 **0.2.0-rc.2**：旧版 Agent 没有 `model` 属性，自动走回退分支，
+  不需要版本判断。根包与两个子包都声明 `engines.dsh: ">=0.2.0-rc.2 <0.3.0"`。
+- 其余用到的接口（`tools.register`、`tokenMeter.measure`、`compaction.compactRegion`、
+  `commands.execute`、`llm.resolveModelInfo`、`systemPrompt.context`、`session/event`、
+  `agent/status`、`agent.followup`）在两个版本间签名一致，未做改动。
+
+### 测试
+
+- 新增 6 个用例：`agent.model.current()` 优先于 `options`、无 `model` 的旧版回退、
+  `current()` 返回空或抛错时的回退（compact 3 / usage 3）。
+
 ## 1.3.0 — 2026-12-05（compact 0.4.4 / usage 0.1.5）
 
 ### 新增

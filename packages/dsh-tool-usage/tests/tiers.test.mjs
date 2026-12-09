@@ -133,4 +133,31 @@ check('不认识的档位名退回默认档，不抛错', () => {
   assert.deepEqual(t, d)
 })
 
+check('0.2.2：agent.model.current() 优先于 options（会话中途换模型）', () => {
+  const agent = {
+    options: { provider: 'p', model: 'deepseek-v4-pro' },
+    model: { current: () => ({ provider: 'p', model: 'deepseek-flash' }) },
+  }
+  const view = resolveTier(agent, { tier: '' })
+  assert.equal(view.model, 'deepseek-flash')
+  assert.equal(view.tier, 'high')
+})
+
+check('0.2.0：没有 agent.model 时回退 options', () => {
+  const agent = { options: { provider: 'p', model: 'deepseek-flash' } }
+  const view = resolveTier(agent, { tier: '' })
+  assert.equal(view.model, 'deepseek-flash')
+  assert.equal(view.tier, 'high')
+})
+
+check('current() 无选择或抛错时回退 options', () => {
+  const empty = { options: { provider: 'p', model: 'deepseek-flash' }, model: { current: () => undefined } }
+  assert.equal(resolveTier(empty, { tier: '' }).tier, 'high')
+  const broken = {
+    options: { provider: 'p', model: 'deepseek-flash' },
+    model: { current: () => { throw new Error('projection unavailable') } },
+  }
+  assert.equal(resolveTier(broken, { tier: '' }).tier, 'high')
+})
+
 console.log(`\n${checks} checks passed`)

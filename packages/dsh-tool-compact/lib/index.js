@@ -1,7 +1,7 @@
 /**
  * dsh-tool-compact —— 给 agent 一个「自己决定什么时候压缩上下文」的工具。
  *
- * 依托的现有缝（DSH 0.2.0-rc.2，不可改本体）：
+ * 依托的现有缝（DSH 0.2.0-rc.2 ～ 0.2.2-rc.5，不可改本体）：
  *   · `ctx.tokenMeter.measure(session)` 给出 surface 每个节点的路由价；
  *   · `ctx.compaction.compactRegion(start, end, agent, signal)` 是唯一能在
  *     **turn 内部**调用的强制压缩入口（要求有未闭合的 turn——工具执行时正好满足）。
@@ -272,6 +272,33 @@ function classifyFailure(error) {
 }
 
 /**
+ * 解析 agent 当前模型路由。
+ *
+ * DSH 0.2.1 起，会话可以用 `agent.model.select()` 持久记录模型选择；
+ * `agent.options.provider/model` 只是「还没有选择或请求记录」时的回退值。
+ * 所以 0.2.2 上必须优先读 `agent.model.current()`，否则用户中途换模型后，
+ * 压缩仍按启动时的默认模型算窗口。0.2.0-rc.2 没有 `agent.model`，自然走回退。
+ * @param agent - 调用方 agent。
+ * @returns `{ provider, model }`，取不到时字段为 undefined。
+ */
+export function routeOf(agent) {
+  const options = (agent && agent.options) || {}
+  const model = agent && agent.model
+  if (model !== null && model !== undefined && typeof model.current === 'function') {
+    try {
+      const selection = model.current()
+      if (selection !== null && selection !== undefined
+        && typeof selection.provider === 'string' && typeof selection.model === 'string') {
+        return { provider: selection.provider, model: selection.model }
+      }
+    } catch {
+      // 投影不可用时退回 options，压缩不因读路由失败而中断。
+    }
+  }
+  return { provider: options.provider, model: options.model }
+}
+
+/**
  * 读路由的窗口与输出预留；任何一步失败都退回「未知」，不阻断压缩。
  * @param ctx - 插件上下文。
  * @param agent - 调用方 agent（提供 provider/model/maxTokens）。
@@ -281,8 +308,7 @@ function classifyFailure(error) {
 async function readCapacity(ctx, agent, signal) {
   const llm = serviceOf(ctx, agent, 'llm')
   const options = (agent && agent.options) || {}
-  const provider = options.provider
-  const model = options.model
+  const { provider, model } = routeOf(agent)
   if (llm === undefined || typeof provider !== 'string' || typeof model !== 'string') {
     return { window: 0, reservedOutputTokens: 0 }
   }
