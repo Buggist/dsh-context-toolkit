@@ -25,6 +25,7 @@ import { layerRanges, writeArchive } from './archive.js'
 import { consumeExpect } from './folds.js'
 import { indexPath, resolveMemoryDir } from './memory.js'
 import { pruneArchives } from './retain.js'
+import { rootOf } from './root.js'
 import { resolveSpillDir } from './spill.js'
 
 /** 「为什么压」列里标识外部来源的前缀。 */
@@ -178,7 +179,7 @@ export function createExternalFoldWatcher(ctx, settings, log = () => {}) {
     && settings.spill !== false
     && settings.archiveExternalFolds !== false
   if (!enabled) return () => {}
-  const events = ctx !== null && typeof ctx === 'object' && ctx.root ? ctx.root : ctx
+  const events = rootOf(ctx)
   if (events === null || events === undefined || typeof events.on !== 'function') return () => {}
 
   const dir = resolveSpillDir(settings.spillDir)

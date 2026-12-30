@@ -15,8 +15,8 @@
  */
 
 import {
-  bandOf, formatContextLine, quantizeHeadroom, quantizePercent, shortTokens, thresholdsForTier, TIERS, TIER_IDS,
-  tierEntryFor, DEFAULT_TIER,
+  autoPolicyOf, bandOf, formatContextLine, quantizeHeadroom, quantizePercent, shortTokens, thresholdsForTier, TIERS,
+  TIER_IDS, tierEntryFor, DEFAULT_TIER,
 } from './bands.js'
 import { loadVersions, versionNote } from './version.js'
 
@@ -81,6 +81,56 @@ function serviceOf(ctx, agent, serviceName) {
     if (found !== undefined) return found
   }
   return typeof ctx.get === 'function' ? ctx.get(serviceName) : undefined
+}
+
+/**
+ * 拿不到 compaction 服务时判断 DSH 是 0.4+ 还是 0.2.x：0.4 的 `profileContext` 带
+ * `runtimeVersion`，0.2 没有这个字段。判不出来返回 undefined。
+ * @param ctx - 插件上下文。
+ * @returns 是否 0.4+，或 undefined。
+ */
+function modernRuntime(ctx) {
+  try {
+    const info = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined
+    const version = info !== null && info !== undefined && typeof info.runtimeVersion === 'string'
+      ? info.runtimeVersion
+      : ''
+    const match = /^(\d+)\.(\d+)\./.exec(version)
+    if (match === null) return undefined
+    const major = Number(match[1])
+    const minor = Number(match[2])
+    if (major > 0) return true
+    if (minor >= 4) return true
+    if (minor < 4) return false
+  } catch {
+    // profileContext 不可用不阻断报数。
+  }
+  return undefined
+}
+
+/**
+ * 当前路由的自动压缩策略：优先读 compaction 服务解析后的配置（0.2 与 0.4 字段形状不同），
+ * 服务取不到时用 profileContext.runtimeVersion 判版本，再判不出来留给 autoThreshold 按 0.2 兜底。
+ * @param ctx - 插件上下文。
+ * @param agent - 调用方 agent。
+ * @returns 策略对象或 undefined。
+ */
+function autoPolicyFor(ctx, agent) {
+  let service
+  try {
+    service = serviceOf(ctx, agent, 'compaction')
+  } catch {
+    service = undefined
+  }
+  const policy = autoPolicyOf(service !== undefined && service !== null ? service.config : undefined, routeOf(agent))
+  if (policy !== undefined) return policy
+  const modern = modernRuntime(ctx)
+  return modern === undefined ? undefined : {
+    modern,
+    thresholdRatio: modern ? 0.9 : 0.8,
+    headroomTokens: modern ? 32768 : 65536,
+    autoEnabled: true,
+  }
 }
 
 /**
@@ -595,8 +645,9 @@ function createTool(ctx, config) {
           notes,
         }
       }
+      const autoPolicy = autoPolicyFor(ctx, agent)
       const bands = thresholdsForTier(
-        capacity.window, capacity.reservedOutputTokens, tierView.tier, bandOverrides(config),
+        capacity.window, capacity.reservedOutputTokens, tierView.tier, bandOverrides(config), autoPolicy,
       )
       const band = bandOf(surfaceTokens, bands)
       const headroomToAct = Math.max(0, Math.round(bands.actAtTokens - surfaceTokens))
@@ -671,7 +722,7 @@ function registerSection(ctx, service, config) {
           const measurement = meter.measure(agent.session)
           const tierView = resolveTier(agent, config)
           const bands = thresholdsForTier(
-            capacity.window, capacity.reservedOutputTokens, tierView.tier, bandOverrides(config),
+            capacity.window, capacity.reservedOutputTokens, tierView.tier, bandOverrides(config), autoPolicyFor(ctx, agent),
           )
           const surfaceTokens = Math.round(measurement.totalTokens)
           // 会话刚开始时计价还是 0（DSH 在首次组装时尚未把本轮消息计价），这一轮就不出行。

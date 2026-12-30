@@ -3,6 +3,50 @@
 版本号是**组合包**的版本号；括号里是内嵌的两个子插件版本。
 升级方式都一样：装新 tgz → **重启 DSH**（DSH 不支持热重载插件）。
 
+## 1.5.0 — 2026-12-30（compact 0.4.6 / usage 0.1.7）
+
+### 兼容
+
+- **支持 DSH 0.4.x（实测 0.4.0-rc.2，npm `latest`）**，同时保留 0.2.x 兼容（0.2.0-rc.2 与 0.2.2-rc.5
+  都已在隔离环境实机验证）。三个包的 `engines.dsh` 统一改为
+  `">=0.2.0-rc.2 <0.3.0-0 || >=0.4.0-rc.1 <0.5.0-0"`。0.2.1-alpha.3 起 DSH 会校验它，旧范围
+  `<0.3.0` 在 0.4 上会被拒装（`incompatible-version`）；`-0` 后缀是为了在 DSH 的 `includePrerelease`
+  语义下也不把 0.3.x / 0.5.x 的预发布算进来。**0.3.x 没验证过，不声明。**
+- **`ctx.root` 被 Cordis 移除**（0.2.2-rc.2 / Cordis 4.0.0-rc.12 起，0.4 读到会抛错）：新增
+  `rootOf(ctx)`，依次尝试 `ctx[Symbol.for('cordis.root')]` → `ctx.root`（try 包住）→ ctx 本身；
+  命令桥（`agent/status`）与外部折叠监听（`session/event`）都改用它。
+- **自动压缩线公式随版本变**：0.2.x 是 `floor(min(W×0.8, W−O−65,536))`，0.4.x 是
+  `floor(min(W×0.9, W−32,768))`（不扣输出预留；1M 窗口 678,464 → 900,000，默认 DeepSeek 路由
+  1,048,576 窗口 → 943,718）。两个插件现在优先从 `compaction` 服务解析后的配置读
+  `thresholdRatio/headroomTokens`（含 `modelPolicies` 的 provider/model 精确覆盖，并尊重 `auto:false`），
+  按字段形状区分 0.2/0.4 配置；桌面/Web 预设里取不到服务时用 `profileContext.runtimeVersion` 判版本；
+  都拿不到才按 0.2 公式兜底。
+- 其余接口在 0.4 源码核对仍兼容：`tools.register`、`tokenMeter.measure`、`compaction.compactRegion`、
+  `commands.execute`、`llm.resolveModelInfo`、`systemPrompt.context`、`agent.followup`，事件
+  `agent/status` / `session/event` / `compaction/summary`。0.4 默认 `retainTail:false` 不影响本插件
+  （只折选定区间，尾部仍按自己的 `keep_tokens` 保留）。
+
+### 测试
+
+- 新增 `compat.test.mjs`（compact 12 例 / usage 8 例）：根 symbol 解析、两版阈值公式、
+  modelPolicies 覆盖、auto=false、配置形状判别；新增 `root-wiring.test.mjs`（2 例）：
+  0.4 形状 ctx（读 `ctx.root` 抛错）下命令桥与外部监听挂 symbol 根。
+- 隔离实测（DSH 0.4.0-rc.2 + 便携 Node 24.24.0 + 独立 `DSH_HOME`）：
+  - headless：真实 engines 安装检查通过；`context_usage` 窗口 1,048,576 / 报警线 420,000 /
+    自动线 **943,718**；`compact_context` 真压缩折叠 10 节点 / 约 9,022 tokens（32,822 → 25,965），
+    存档 raw + 骨架 + 记忆索引齐全。
+  - Web profile（预设隔离）：`compact_context` 返回 **queued**；回合结束后 `/compact` 执行
+    （17 节点 / 13,213 tokens）；会话日志 `command/run` → `compaction/summary`（带 `sourceCommandId`）
+    → `user/message(kind=plugin:dsh-tool-compact)` 的 [cache-resume] → 新回合回复，
+    `state.json` 无 wakeFailure。手敲 `/compact` 的折叠被外部监听补录进折叠层表。
+  - 0.2.0-rc.2：窗口 1,000,000 / 自动线 678,464 / immediate；0.2.2-rc.5：1,048,576 窗口 /
+    自动线 727,040；均正常加载与运行。
+
+### 文档
+
+- README 兼容性章节改为 0.2.x + 0.4.x 矩阵，并注明视频/旧文案里的「67 万」是 0.2.x 的自动压缩线口径
+  （0.4.x 上这条线已变成 90 万；插件显示的 `autoThresholdTokens` 会自动按版本取对）。
+
 ## 1.4.0 — 2026-12-08（compact 0.4.5 / usage 0.1.6）
 
 ### 兼容

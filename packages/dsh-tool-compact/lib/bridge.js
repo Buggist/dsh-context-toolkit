@@ -16,6 +16,7 @@ import { writeArchive } from './archive.js'
 import { createLogger } from './diag.js'
 import { clearExpect, expectFold } from './folds.js'
 import { indexPath, resolveMemoryDir } from './memory.js'
+import { rootOf } from './root.js'
 import { resolveSpillDir } from './spill.js'
 import { addEntry, clearWakeFailure, parkEntry, recordWakeFailure, removeEntry } from './state.js'
 import { describeWakeFailure, wakeAfterCompaction } from './wake.js'
@@ -82,9 +83,9 @@ export function createBridge(ctx, settings) {
   /**
    * 事件必须挂在**根作用域**上：agent 的 scope 与插件 scope 是兄弟分支，
    * 挂在插件 ctx 上收不到别的 agent 的 `agent/status` / `session/event`。
-   * DSH 自己的测试也是这么挂的（`ctx.root.on('agent/status', …)`）。
+   * 0.2.2-rc.2 起 `ctx.root` 被移除、0.4 上读它会抛错，统一走 rootOf（见 root.js）。
    */
-  const events = (ctx !== null && typeof ctx === 'object' && ctx.root) ? ctx.root : ctx
+  const events = rootOf(ctx)
 
   /** 诊断日志落盘（ctx.logger 在桌面里看不到，只能自己写文件）；与补录监听共用一份实现。 */
   const log = createLogger(ctx, 'tool-compact bridge')

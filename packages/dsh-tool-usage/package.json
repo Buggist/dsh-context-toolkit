@@ -1,11 +1,11 @@
 {
   "name": "dsh-tool-usage",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "给 agent 一个看得见自己上下文用量的工具：三段水位（健康/观察/报警）+ 最占地方的节点，桌面可用、可分享",
   "type": "module",
   "engines": {
-    "dsh": ">=0.2.0-rc.2 <0.3.0"
+    "dsh": ">=0.2.0-rc.2 <0.3.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "main": "lib/index.js",
   "exports": {

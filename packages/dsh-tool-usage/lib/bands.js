@@ -17,19 +17,69 @@
  */
 
 /**
- * DSH 自动压缩触发线，与 compaction-basic 默认值一致：
- * `min(W×0.8, W−O−65536)`。窗口未知时返回 0。
- * @param window - 上下文窗口。
- * @param reservedOutputTokens - 单请求输出预留。
- * @returns 触发线 token 数。
+ * 0.4 的 compaction 解析后配置有 `retainTail` / `quoteRatio` / `minSummaryTokens`；
+ * 0.2 只有 `retainRatio` / `retainTokens`。按字段形状判别，不按版本号猜。
+ * @param config - `compaction.config`。
+ * @returns 是否 0.4+ 配置形状。
  */
-export function autoThreshold(window, reservedOutputTokens) {
+export function isModernCompactionConfig(config) {
+  if (config === null || typeof config !== 'object') return false
+  return typeof config.retainTail === 'boolean'
+    || typeof config.quoteRatio === 'number'
+    || typeof config.quoteTokens === 'number'
+    || typeof config.minSummaryTokens === 'number'
+}
+
+/** 配置里的数字字段（无效值当没写）。 */
+function numberOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+/**
+ * 从 compaction 的解析后配置里取出当前路由的自动压缩策略。
+ * modelPolicies 按 provider/model 精确匹配（两版一致）。
+ * @param config - `compaction.config`；拿不到服务时传 undefined。
+ * @param target - 当前路由 `{ provider, model }`，可省略。
+ * @returns `{ modern, thresholdRatio, headroomTokens, autoEnabled }` 或 undefined。
+ */
+export function autoPolicyOf(config, target) {
+  if (config === null || typeof config !== 'object') return undefined
+  const modern = isModernCompactionConfig(config)
+  const policies = Array.isArray(config.modelPolicies) ? config.modelPolicies : []
+  const provider = target && target.provider
+  const model = target && target.model
+  const override = typeof provider === 'string' && typeof model === 'string'
+    ? policies.find(policy => policy !== null && typeof policy === 'object'
+      && policy.provider === provider && policy.model === model)
+    : undefined
+  const ratio = numberOr(override && override.thresholdRatio, numberOr(config.thresholdRatio, undefined))
+  const headroom = numberOr(override && override.headroomTokens, numberOr(config.headroomTokens, undefined))
+  return {
+    modern,
+    thresholdRatio: numberOr(ratio, modern ? 0.9 : 0.8),
+    headroomTokens: numberOr(headroom, modern ? 32768 : 65536),
+    autoEnabled: config.auto !== false,
+  }
+}
+
+/**
+ * DSH 自动压缩触发线，与 compaction-basic 的 resolveCompactSpec 一致：
+ *   · 0.2.x：`floor(min(W×thresholdRatio, W−O−headroomTokens))`，默认 0.8 / 65,536；
+ *   · 0.4.x：`floor(min(W×thresholdRatio, W−headroomTokens))`，默认 0.9 / 32,768，不扣输出预留。
+ * 拿不到配置（`policy` 为 undefined）时按 0.2 默认值兜底。窗口未知时返回 0。
+ * @param window - 上下文窗口。
+ * @param reservedOutputTokens - 单请求输出预留（0.2 公式才用）。
+ * @param policy - {@link autoPolicyOf} 的结果，可省略。
+ * @returns 触发线 token 数；自动压缩被关掉时返回 0。
+ */
+export function autoThreshold(window, reservedOutputTokens, policy) {
   if (!(window > 0)) return 0
-  const headroom = 65536
-  const reserved = reservedOutputTokens > 0 ? reservedOutputTokens : 0
-  const pressureBudget = window - reserved - headroom
-  const byRatio = Math.floor(window * 0.8)
-  const threshold = Math.min(byRatio, pressureBudget)
+  if (policy !== undefined && policy !== null && policy.autoEnabled === false) return 0
+  const modern = policy !== undefined && policy !== null && policy.modern === true
+  const ratio = numberOr(policy && policy.thresholdRatio, modern ? 0.9 : 0.8)
+  const headroom = numberOr(policy && policy.headroomTokens, modern ? 32768 : 65536)
+  const reserved = modern ? 0 : (reservedOutputTokens > 0 ? reservedOutputTokens : 0)
+  const threshold = Math.floor(Math.min(window * ratio, window - reserved - headroom))
   return threshold > 0 ? threshold : 0
 }
 
@@ -131,11 +181,12 @@ export function tierFor(model, provider) {
  * @param reservedOutputTokens - 单请求输出预留。
  * @param tier - 档位名；不认识的值退回 {@link DEFAULT_TIER}。
  * @param overrides - 用户显式写的覆盖项。
+ * @param autoPolicy - {@link autoPolicyOf} 的结果；不给则按 0.2 默认公式兜底。
  * @returns `{ watchAtTokens, actAtTokens, autoThresholdTokens }`。
  */
-export function thresholdsForTier(window, reservedOutputTokens, tier, overrides = {}) {
+export function thresholdsForTier(window, reservedOutputTokens, tier, overrides = {}, autoPolicy) {
   const base = TIERS[tier] ?? TIERS[DEFAULT_TIER]
-  return thresholds(window, reservedOutputTokens, { ...base, ...(overrides || {}) })
+  return thresholds(window, reservedOutputTokens, { ...base, ...(overrides || {}) }, autoPolicy)
 }
 
 /**
@@ -143,11 +194,12 @@ export function thresholdsForTier(window, reservedOutputTokens, tier, overrides 
  * @param window - 上下文窗口（> 0）。
  * @param reservedOutputTokens - 单请求输出预留。
  * @param overrides - 覆盖默认系数的对象。
+ * @param autoPolicy - {@link autoPolicyOf} 的结果；不给则按 0.2 默认公式兜底。
  * @returns `{ watchAtTokens, actAtTokens, autoThresholdTokens }`。
  */
-export function thresholds(window, reservedOutputTokens, overrides = {}) {
+export function thresholds(window, reservedOutputTokens, overrides = {}, autoPolicy) {
   const d = { ...BAND_DEFAULTS, ...(overrides || {}) }
-  const auto = autoThreshold(window, reservedOutputTokens)
+  const auto = autoThreshold(window, reservedOutputTokens, autoPolicy)
   let act = Math.min(d.absoluteAct, Math.floor(window * d.actRatio))
   if (auto > 0) act = Math.min(act, Math.floor(auto * d.actShareOfAuto))
   act = Math.max(act, 1)

@@ -2,13 +2,13 @@
 
 给 DSH 的 agent 一个**自主触发上下文压缩**的接口：工具 `compact_context`。
 
-> 背景：DSH 本体（0.2.0-rc.2 ～ 0.2.2-rc.5）里压缩只能由人 `/compact` 或压力触发。模型没有任何表达
+> 背景：DSH 本体（0.2.x 与 0.4.x 实测；`engines.dsh: ">=0.2.0-rc.2 <0.3.0-0 || >=0.4.0-rc.1 <0.5.0-0"`，0.3.x 未验证不声明）里压缩只能由人 `/compact` 或压力触发。模型没有任何表达
 > 「这段探索可以收了」的手段——`DSH-上下文压缩逻辑分析.md` 第 7 节 C4 把这条列为缺失能力。
 > 本插件把它补上，且不改 DSH 本体。
 >
-> **适用范围（先读）**：在 headless / TUI 这类「agent 平面在主机层」的 profile 里完整可用；
-> **桌面/Web profile 里会因为预设 realm 隔离而取不到压缩后端**（工具能注册、一调用就报
-> 「找不到 compaction 服务」）。原因见 §二「桌面/Web profile 的限制」。
+> **适用范围（先读）**：在 headless / TUI 这类「agent 平面在主机层」的 profile 里完整可用
+> （回合内直接压缩）；**桌面/Web profile 里因为预设 realm 隔离取不到压缩后端**，工具会自动改走
+> 命令桥（回合结束后执行 `/compact`，完成后唤醒并核对消息进入历史）。原因与 0.4 实测见 §二。
 
 ---
 
@@ -85,8 +85,13 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
    （注释原话：*Browser RPCs hold the Agent but resolve outside that realm*），但它是包内导出，
    外部插件导入不到（连 `@deepseek-ai/*` 都解析不了）。
 
-所以本插件在 **headless / TUI 这类无预设组合**下完全可用（已实测），在桌面/Web profile 里会
-如实报错「找不到 compaction 服务」。给插件页的预设补一行也没用——profile patch 覆盖
+所以本插件在 **headless / TUI 这类无预设组合**下完全可用（已实测）；在桌面/Web profile 里
+取不到 `compaction` 时改走**命令桥**：`compact_context` 把 `/compact` 排到本回合结束、agent
+空闲后执行（`commands.execute(agent, '/compact')`），压缩摘要事件到达时补写存档，完成后唤醒
+agent 并核对 [cache-resume] 真的进了历史。0.4.0-rc.2 的 Web profile 已实测通过：
+`context_usage` 正常；`compact_context` 返回 `queued`；回合结束后 `/compact` 执行
+（17 节点 / 13,213 tokens）；`command/run` + `compaction/summary` + 唤醒消息依次进会话日志；
+外部手敲 `/compact` 的折叠也能被补录进折叠层表。给插件页的预设补一行也没用——profile patch 覆盖
 `preset-cordis.config.plugins` 是**整表替换**（实测 dump 后只剩被加的那一行），而且预设里
 `skill-filesystem` 的 `!!js createRequire(baseUrl)` 依赖挂载时的 `baseUrl`，物化进 profile patch
 会改掉它、有弄坏技能目录的风险。**别这么干。**
@@ -228,6 +233,18 @@ raw 是这套档案里唯一会自己变大的东西。实测 13 天 24 层、**
 | 压缩后该 step 继续 | ✅ step 2 正常发出请求并完成回合（最关键的验证） |
 | 折叠区间存档 | ✅ 138 KB / 27 行 JSONL，头行元信息正确 |
 | **最终构建复验** | ✅ 折叠 36 节点（约 13,711 tokens），26,471 → **10,648** tokens；模型随后 `glob` 到存档路径成功 |
+
+**0.4 兼容验证记录（2026-12-30，隔离环境：DSH 0.4.0-rc.2 + 便携 Node 24.24.0 + 独立 `DSH_HOME`）：**
+
+| 项 | 结果 |
+|---|---|
+| `dsh plugin --profile headless add file:<tgz>`（真实 engines 检查） | ✅ 安装成功（`engines.dsh` 同时覆盖 0.2.x 与 0.4.x） |
+| headless 工具注册 + `context_usage` + `compact_context(dry_run)` | ✅ 正常；窗口 1,048,576、报警线 420,000、**自动压缩线 943,718**（0.4 公式，从 compaction 服务解析后的 config 读取） |
+| headless 真压缩（`compactRegion`，回合内） | ✅ 折叠 10 节点 / 约 9,022 tokens，32,822 → 25,965；存档 raw + 骨架 + 记忆索引齐全 |
+| Web profile 预设隔离下的命令桥 | ✅ `queued`；回合结束后 `/compact` 执行（17 节点 / 13,213 tokens）；`command/run` → `compaction/summary`（`sourceCommandId`）→ `user/message(kind=plugin:dsh-tool-compact)` 唤醒消息进历史，state.json 无 wakeFailure |
+| `ctx.root` 兼容（Cordis 4.3 已移除） | ✅ 命令桥监听 `agent/status`、外部折叠监听 `session/event` 都从 `Symbol.for('cordis.root')` 取根；0.4 Web 上手敲 `/compact` 后折叠被补录进表（`外部折叠：用户或脚本执行 /compact`） |
+| 0.2.0-rc.2 回归 | ✅ 同一份代码在隔离 0.2 环境 headless 跑通：窗口 1,000,000、autoThreshold 678,464、immediate |
+| 0.2.2-rc.5 回归（`ctx.root` 已移除的 Cordis 4.0） | ✅ 窗口 1,048,576、autoThreshold 727,040、加载无报错 |
 
 ## 九、排查
 

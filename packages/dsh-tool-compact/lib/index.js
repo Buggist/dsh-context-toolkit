@@ -20,7 +20,7 @@
  * @module dsh-tool-compact
  */
 
-import { autoThreshold, resolveKeepTokens, selectRange, sumTokens } from './plan.js'
+import { autoPolicyOf, autoThreshold, resolveKeepTokens, selectRange, sumTokens } from './plan.js'
 import { resolveSpillDir } from './spill.js'
 import { ensureIndex, writeArchive } from './archive.js'
 import { indexPath, resolveMemoryDir, writeMemory } from './memory.js'
@@ -59,6 +59,52 @@ export function serviceOf(ctx, agent, serviceName) {
     if (found !== undefined) return found
   }
   return typeof ctx.get === 'function' ? ctx.get(serviceName) : undefined
+}
+
+/**
+ * 拿不到 compaction 服务时判断 DSH 是 0.4+ 还是 0.2.x：0.4 的 `profileContext` 带
+ * `runtimeVersion`，0.2 没有这个字段。判不出来返回 undefined（调用方按 0.2 口径兜底）。
+ * @param ctx - 插件上下文。
+ * @returns 是否 0.4+，或 undefined。
+ */
+function modernRuntime(ctx) {
+  try {
+    const info = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined
+    const version = info !== null && info !== undefined && typeof info.runtimeVersion === 'string'
+      ? info.runtimeVersion
+      : ''
+    const match = /^(\d+)\.(\d+)\./.exec(version)
+    if (match === null) return undefined
+    const major = Number(match[1])
+    const minor = Number(match[2])
+    if (major > 0) return true
+    if (minor >= 4) return true
+    if (minor < 4) return false
+  } catch {
+    // profileContext 不可用不阻断压缩。
+  }
+  return undefined
+}
+
+/**
+ * 当前路由的自动压缩策略：优先读 compaction 服务解析后的 config（最可靠），
+ * 服务取不到时用 profileContext.runtimeVersion 判版本，再判不出来就交给 autoThreshold 按 0.2 兜底。
+ * @param ctx - 插件上下文。
+ * @param compaction - compaction 服务实例（可能 undefined）。
+ * @param target - 当前路由 `{ provider, model }`。
+ * @returns 策略对象或 undefined。
+ */
+function autoPolicyFor(ctx, compaction, target) {
+  const config = compaction !== undefined && compaction !== null ? compaction.config : undefined
+  const policy = autoPolicyOf(config, target)
+  if (policy !== undefined) return policy
+  const modern = modernRuntime(ctx)
+  return modern === undefined ? undefined : {
+    modern,
+    thresholdRatio: modern ? 0.9 : 0.8,
+    headroomTokens: modern ? 32768 : 65536,
+    autoEnabled: true,
+  }
 }
 
 /** 配置默认值。 */
@@ -430,6 +476,7 @@ function createTool(ctx, settings, bridge) {
       const dryRun = input.dry_run === true
       const measurement = meter.measure(session)
       const capacity = await readCapacity(ctx, agent, exec.signal)
+      const autoPolicy = autoPolicyFor(ctx, compaction, routeOf(agent))
       // 命令桥走的是 `/compact`：不接受参数，保留量由 compaction 配置决定（实测≈0，几乎全压）。
       const keepTokens = bridgeMode
         ? 0
@@ -445,7 +492,7 @@ function createTool(ctx, settings, bridge) {
         dryRun,
         compacted: false,
         window: Math.round(capacity.window),
-        autoThresholdTokens: Math.round(autoThreshold(capacity.window, capacity.reservedOutputTokens)),
+        autoThresholdTokens: Math.round(autoThreshold(capacity.window, capacity.reservedOutputTokens, autoPolicy)),
         currentTokens: Math.round(measurement.totalTokens),
         keepTokens: Math.round(keepTokens),
         foldedNodes: 0,
