@@ -88,17 +88,27 @@ check('剩余空间量化到 25K 台阶（四舍五入）', () => {
   assert.equal(quantizeHeadroom(400_000), 400_000)
 })
 
-check('注入行三段文案不同，且 healthy 段不带动作建议', () => {
+check('注入行三段文案不同：healthy 只报数，watch/act 点名 compact_context 且要求先压后答', () => {
   const healthy = formatContextLine({ band: 'healthy', surfaceTokens: 280_000, window: 1_000_000, headroomToAct: 140_000 })
   const watch = formatContextLine({ band: 'watch', surfaceTokens: 380_000, window: 1_000_000, headroomToAct: 40_000 })
   const act = formatContextLine({ band: 'act', surfaceTokens: 470_000, window: 1_000_000, headroomToAct: 0 })
   assert.match(healthy, /ctx ~25%/)
   assert.ok(!/archive|compact/.test(healthy), healthy)
   assert.match(watch, /watch: /)
-  assert.match(watch, /closure point/, '观察带要点名"闭环点"')
+  assert.match(watch, /闭环点/, '观察带要点名"闭环点"')
+  assert.match(watch, /compact_context/, '观察带要点名工具')
+  assert.match(watch, /用户新输入若不属于当前任务/, '观察带要写明换新任务就是闭环点')
+  assert.match(watch, /用户新需求/, '要把用户新需求记进 memory')
+  assert.ok(watch.indexOf('compact_context') < watch.indexOf('再处理新输入'), '要先压缩、后处理新输入')
+  assert.match(watch, /若返回 queued，就结束本轮等唤醒/, '区分立即压与 queued（桌面/Web）两种路径')
+  assert.match(watch, /别等用户提醒/)
   assert.match(act, /past act-line/)
-  assert.match(act, /compact NOW/, '报警带要"立即压"')
-  assert.match(act, /rot is already causing bugs/, '报警带要给理由')
+  assert.match(act, /act: /)
+  assert.match(act, /compact_context/, '报警带要点名工具')
+  assert.match(act, /用户输入不高于压缩优先级/, '报警带要写明用户输入不高于压缩优先级')
+  assert.match(act, /不得先答用户或等下一轮/, '报警带禁止先答用户再拖到下一轮')
+  assert.match(act, /用户明确说先别压除外/, '用户明确指示例外')
+  assert.match(act, /queued 就结束本轮等唤醒/)
 })
 
 check('同样的数字产生完全相同的文本（离散化后不重复下发）', () => {

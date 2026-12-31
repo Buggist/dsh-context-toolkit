@@ -9,6 +9,12 @@
 > **适用范围（先读）**：在 headless / TUI 这类「agent 平面在主机层」的 profile 里完整可用
 > （回合内直接压缩）；**桌面/Web profile 里因为预设 realm 隔离取不到压缩后端**，工具会自动改走
 > 命令桥（回合结束后执行 `/compact`，完成后唤醒并核对消息进入历史）。原因与 0.4 实测见 §二。
+>
+> **压缩优先级（0.4.7 起）**：水位线进入危险区后，压缩的优先级不低于用户的新输入。
+> `watch` 带（如 1M 窗口的 320K–420K）用户发来不属于当前任务的新输入（上一任务可视为已闭环），
+> 或已过 `act` 线时，先调用 `compact_context`（带 `memory`，把用户新需求记成下一步第一动作）
+> 存档并压缩，再处理用户输入；不得先答用户或等下一轮（用户明确说"先别压"除外）。
+> 桌面/Web 走命令桥时返回 `queued`：结束本轮、等 `[cache-resume]` 唤醒后再处理新需求。
 
 ---
 
@@ -101,8 +107,9 @@ agent 并核对 [cache-resume] 真的进了历史。0.4.0-rc.2 的 Web profile �
 | 参数 | 类型 | 说明 |
 |---|---|---|
 | `keep_tokens` | integer，可选 | 保留多少 token 的**原文尾部**。省略时取窗口的 15%（默认 `keepRatio`）。`0` 表示只留当前 step。 |
-| `dry_run` | boolean，可选 | 只算不动：返回折叠计划，不调模型、不改历史。 |
+| `dry_run` | boolean，可选 | 只算不动：返回折叠计划，不调模型、不改历史。到 watch/act 线不是必须先预演。 |
 | `reason` | string，可选 | 一句话说明为什么这段可以收，写进存档头部。 |
+| `memory` | string，可选 | 折叠**之前**落盘的 Markdown 记忆（目标 / 已定决策 / 未完成项 / 下一步第一动作 / 路径）。压缩前处理新用户输入时，把新需求写进"下一步第一动作"。路径会随结果返回，并在 `[cache-resume]` 里再给一次。 |
 
 返回（工具结果里的中文摘要 + 规范 JSON）：
 
@@ -214,7 +221,7 @@ raw 是这套档案里唯一会自己变大的东西。实测 13 天 24 层、**
 - **摘要仍是有损的**。存档能救回细节，但模型不会自动去读；重要结论最好在调用前写进
   todo / 目标 / 文件，而不是指望摘要。
 - **每次压缩都会让下一次请求的 KV cache 从折叠点失效**，费用与首 token 延迟都会涨。工具描述
-  里已明确要求模型「别反复调」，但这是行为约束，不是硬限制。
+  要求"没到线别无故反复压，到线了就该压"；但这是行为约束，不是硬限制（没有定时器或钩子替 agent 执行）。
 - **极小或极碎的历史可能压不动**：摘要器偶尔会返回空文本（`summarization produced no text
   summary content`）。此时历史未被改动，工具会把原因说清楚，重试或调小 `keep_tokens` 即可。
 - **同一会话不能并发压缩**：会拿到 `compaction busy`。工具已声明为独占（`isConcurrencySafe: false`）。
@@ -306,6 +313,6 @@ dsh --profile _tgztest --json "Call compact_context with dry_run=true."
 - `lib/memory.js` — 压缩前记忆落盘 + 记忆索引
 - `lib/wake.js` — 压缩后唤醒与投递验证
 - `lib/state.js` — 排队状态持久化
-- `tests/*.test.mjs` — 110 项单元测试（`node tests/<name>.test.mjs`）
+- `tests/*.test.mjs` — 129 项单元测试（`node tests/<name>.test.mjs`）
 - `HANDOFF.md` — 架构、源码位置、踩坑与测试方法
 - `dist/` — `npm pack` 产出的 tgz（不纳入版本管理）

@@ -165,15 +165,22 @@ const DESCRIPTION = [
   'The oldest span is replaced by a model-written summary; a verbatim recent tail is kept after it.',
   'Use it when the transcript has grown large and the earlier turns are spent — finished exploration,',
   'resolved dead ends, superseded attempts — so the rest of the task fits and stays fast.',
-  'Do NOT call it speculatively or repeatedly: every compaction invalidates the provider cached prompt',
-  'prefix from the fold point (cost and first-token latency), and the summary is lossy.',
-  'Call with dry_run first when you are unsure how much would be folded.',
+  'Priority rule: compaction is not lower priority than a new user message. When the runtime context line',
+  'is in the watch band and the new user input does not continue the current task (treat the previous task',
+  'as closed), or whenever the line is in the act band, call this tool BEFORE answering or acting on that',
+  'input, passing `memory` that records the user\'s new request as the next first action. Do not wait for',
+  'the user to ask, and do not defer to a later turn (unless the user explicitly says not to compact).',
+  'On a bridge profile the call returns queued: end that turn and resume after the wake-up.',
+  'Compaction is lossy and invalidates the provider cached prompt prefix, so do not call it without reason',
+  'below the watch line or repeatedly; at the watch/act line that cost is not a reason to delay.',
+  'dry_run is for inspecting a plan, not a precondition at the watch/act line.',
   'Nothing is deleted by folding: the DSH session log is append-only, so folded turns stay on disk and can',
   'be recovered later. Each fold is archived to the spill directory as a raw JSONL plus a one-line-per-event',
   'Markdown skeleton that is safe to grep (a hit ends with @k, the line number in the raw JSONL), and the',
   'layer index in the memory directory maps every fold to its files.',
-  'Pass `memory` (Markdown: goal, decided facts, unfinished work, the next first action, paths) to persist a',
-  'durable note BEFORE folding; its absolute path is returned. On profiles where the compaction service is',
+  'Pass `memory` (Markdown: goal, decided facts, unfinished work, the next first action — include the user\'s',
+  'new request when compacting before handling it — paths) to persist a durable note BEFORE folding; its',
+  'absolute path is returned. On profiles where the compaction service is',
   'unreachable (desktop), the same call is accepted as queued instead: /compact runs once this turn ends and',
   'the agent is idle, and this agent is then woken with a [cache-resume] message carrying that memory path,',
   'so the work resumes without losing what the summary dropped.',
@@ -721,11 +728,14 @@ function createTool(ctx, settings, bridge) {
 }
 
 /**
- * 每轮注入的「记忆自主权」说明。
+ * 每轮注入的「记忆自主权 + 压缩优先级」说明。
  *
- * 只陈述能力与机制，不给"你该压缩了"的指令（那条边界由 `dsh-tool-usage` 守着）。
+ * 以前这里只陈述能力与机制，还写了「别拿它当省事手段」，和 `dsh-tool-usage` 的
+ * act 行互相拉扯；实测 agent 因此总把「先答用户」排在压缩前面（2026-12-31 排查）。
+ * 现在这里明确优先级，与 usage 的 watch / act 行同一套语义：
+ * 到线后先调用 compact_context（带 memory）存档并压缩，再处理用户的新输入。
  * 措辞注意：这段文本每轮都随请求走（省的是日志噪音，不是 prompt token），
- * 所以既不能长，也不能把自己说成"压缩无害"——压缩是有损的，代价写在最后一行。
+ * 所以不能太长，也不能把压缩说成无害——有损与缓存代价照实写，只是不拿它当拖延理由。
  * @param settings - 规整后的配置（用来算出记忆目录）。
  * @returns 一段常量文本。
  */
@@ -746,7 +756,10 @@ export function memoryBrief(settings) {
     '  并附存档路径；先 read 存档，再接着做没完成的事。',
     `· 旧记忆在 ${memoryDir}：index.md 是索引（上半是结论笔记，下半是每次折叠的「折叠层」表），先 grep 它。`,
     ...archiveLine,
-    '· 压缩不是免费操作：摘要必然有损，provider 的缓存前缀会从折叠点失效。别拿它当省事手段。',
+    '· 压缩有代价（摘要必然有损、provider 缓存前缀会从折叠点失效），所以没到线不要无理由反复压；到线了就该压，这份代价不是拖延的理由。',
+    '· 压缩的优先级不低于用户的新输入：水位到 watch 线后，只要用户的新输入不属于当前任务（上一任务可视为已闭环），或水位已过 act 线，',
+    '  就先调 compact_context（带 memory，把用户的新需求写进“下一步第一动作”）存档并压缩，再处理用户输入；',
+    '  不得先答用户或等下一轮，也不要等用户提醒（用户明确说“先别压缩”时除外）。',
   ].join('\n')
 }
 

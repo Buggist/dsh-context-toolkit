@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-usage",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "description": "给 agent 一个看得见自己上下文用量的工具：三段水位（健康/观察/报警）+ 最占地方的节点，桌面可用、可分享",
   "type": "module",

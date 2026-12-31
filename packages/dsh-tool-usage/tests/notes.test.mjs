@@ -6,7 +6,7 @@
  * 旧文案因此断言"只能由用户执行 /compact"，把明明可用的 `compact_context`（命令桥）判成调不动。
  */
 import assert from 'node:assert/strict'
-import { bandRationale, compactionNote, hasToolVisible } from '../lib/index.js'
+import { bandRationale, compactionNote, createTool, hasToolVisible } from '../lib/index.js'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks += 1; console.log(`ok ${checks} - ${name}`) }
@@ -35,6 +35,22 @@ check('旧文案的那半句「或等命令桥方案」不再出现（它写于�
     const note = compactionNote({ compactionAvailable: false, bridgeAvailable }) ?? ''
     assert.ok(!note.includes('等命令桥方案'))
   }
+})
+
+check('命令桥提示说清：调用后结束本轮，唤醒后再处理用户新需求', () => {
+  const note = compactionNote({ compactionAvailable: false, bridgeAvailable: true })
+  assert.ok(note.includes('结束本轮'), note)
+  assert.ok(note.includes('唤醒后再处理'), note)
+  assert.match(note, /不要把新需求放在压缩之前/)
+})
+
+check('context_usage 工具描述与水位行同向：不再说"优先裁剪而不是压缩"', () => {
+  const tool = createTool({}, {})
+  const description = tool.description
+  assert.ok(!description.includes('prefer archiving conclusions or trimming fat over compacting'), description)
+  assert.match(description, /Priority rule/)
+  assert.match(description, /call compact_context first/i)
+  assert.match(description, /not a reason to skip compaction once a line is crossed/)
 })
 
 /** 造一个只有 `tools` 服务的假 ctx。 */

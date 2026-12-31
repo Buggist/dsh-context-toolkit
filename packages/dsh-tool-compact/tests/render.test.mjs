@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 
-import { MEMORY_BRIEF, memoryBrief, renderResult } from '../lib/index.js'
+import { MEMORY_BRIEF, createTool, memoryBrief, renderResult } from '../lib/index.js'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks += 1; console.log(`ok ${checks} - ${name}`) }
@@ -61,6 +61,28 @@ check('memoryBrief：spill 关闭时不再宣称"每层另有骨架誊本"', () 
   const on = memoryBrief({ memoryDir: '', spillDir: '', spill: true })
   assert.match(on, /骨架誊本/)
   assert.match(MEMORY_BRIEF, /骨架誊本/, '默认配置开着 spill，默认文案应含骨架')
+})
+
+check('memoryBrief：写明压缩优先级不低于用户新输入，且不再说"别拿它当省事手段"', () => {
+  assert.ok(!MEMORY_BRIEF.includes('别拿它当省事手段'), MEMORY_BRIEF)
+  assert.match(MEMORY_BRIEF, /优先级不低于用户的新输入/)
+  assert.match(MEMORY_BRIEF, /watch 线/)
+  assert.match(MEMORY_BRIEF, /act 线/)
+  assert.match(MEMORY_BRIEF, /先调 compact_context/)
+  assert.match(MEMORY_BRIEF, /不得先答用户或等下一轮/)
+  assert.match(MEMORY_BRIEF, /不是拖延的理由/, '保留代价提醒，但不许拿它当拖延理由')
+  assert.match(MEMORY_BRIEF, /用户明确说“先别压缩”时除外/, '用户明确指示是例外')
+})
+
+check('compact_context 描述：到线先压、不得等下一轮，去掉旧的反向劝退', () => {
+  const tool = createTool({}, {}, {})
+  const description = tool.description
+  assert.ok(!description.includes('Do NOT call it speculatively'), description)
+  assert.ok(!description.includes('Call with dry_run first when you are unsure'), description)
+  assert.match(description, /BEFORE answering or acting on that/)
+  assert.match(description, /Do not wait for the user to ask/)
+  assert.match(description, /not a reason to delay/)
+  assert.match(description, /new request/)
 })
 
 console.log(`\n${checks} checks passed`)

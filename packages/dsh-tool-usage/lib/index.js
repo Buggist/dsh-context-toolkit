@@ -2,7 +2,10 @@
  * dsh-tool-usage —— 让 agent 第一次能看见自己的上下文用量。
  *
  * 设计约束（写死在代码里，别在实现时跑偏）：
- *   · **只给数字，不替 agent 决策**。段位是事实的离散化，不是命令。
+ *   · **healthy 段只给数字；进危险区后必须给出流程要求**（2026-12-31 起）。早先版本的
+ *     "段位只是事实、不替 agent 决策"实测会被反复拖延：agent 总把"先答用户"排在压缩前面，
+ *     水位到了 46%+ 仍不调 compact_context。现在 watch / act 段的注入行与 notes 明确：
+ *     压缩优先级不低于用户新输入，先调 compact_context 存档并压缩，再处理新输入。
  *   · **一件事两种粒度**：每轮注入一行极简水位（离散化后很少变化 → DSH 的
  *     runtime-context 在文本不变时根本不发新快照，几乎零成本）；细节只在工具里给全量。
  *   · **换窗口也不坏**：阈值一律「绝对上限与窗口比例取小」，第三项再钳到自动压缩线的 85%。
@@ -179,7 +182,9 @@ export function hasToolVisible(ctx, agent, toolName) {
 export function compactionNote({ compactionAvailable, bridgeAvailable }) {
   if (compactionAvailable) return undefined
   if (bridgeAvailable) {
-    return '本 profile 里 agent 直接取不到 `compaction` 服务（预设 isolate realm），但 `compact_context` 可用：它走命令桥，回合结束后替你执行 `/compact`（这条路径不吃 keep_tokens，默认几乎全压），压缩完成后会唤醒你。'
+    return '本 profile 里 agent 直接取不到 `compaction` 服务（预设 isolate realm），但 `compact_context` 可用：它走命令桥，'
+      + '调用后结束本轮，插件在回合结束后替你执行 `/compact`（这条路径不吃 keep_tokens，默认几乎全压），压缩完成后会唤醒你；'
+      + '唤醒后再处理用户的新需求——不要把新需求放在压缩之前，也不要在排队后继续塞长内容。'
   }
   return '本 profile 里 agent 取不到 `compaction` 服务，也没有 `compact_context` 这个工具：这次压缩只能由用户执行 /compact。'
 }
@@ -578,17 +583,22 @@ function renderUsage(_args, value) {
  * @param config - 规整后的配置。
  * @returns 可直接交给 `ctx.tools.register()` 的定义。
  */
-function createTool(ctx, config) {
+export function createTool(ctx, config) {
   return {
     name: 'context_usage',
     description: [
       'Report this agent\'s own context usage against three bands (healthy / watch / act).',
       'Returns surface tokens, the model window, three thresholds, headroom to each line,',
       'the biggest surface nodes (seq / kind / tokens / preview) and per-kind totals.',
-      'It reports facts only — it never decides for you. Use it when you are about to start',
-      'a large read, dump a long log, fetch a big page, or wonder whether to compact;',
-      'prefer archiving conclusions or trimming fat over compacting, because compaction is lossy',
-      'and invalidates the provider cached prefix.',
+      'The runtime context line and the per-band notes state the required workflow; this tool',
+      'reports the numbers behind them. Use it when you are about to start a large read, dump a',
+      'long log, fetch a big page, or want exact numbers before deciding to compact.',
+      'Priority rule for the watch and act bands: compaction is not lower priority than a new user',
+      'message. In the watch band, a new user request that does not continue the current task (the',
+      'previous task can be treated as closed) is the closure point — call compact_context first',
+      '(with memory), then handle the request. Past the act line, always compact first unless the',
+      'user explicitly says not to. Compaction is lossy and invalidates the provider cached prefix;',
+      'that is why the bands exist, not a reason to skip compaction once a line is crossed.',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -653,13 +663,18 @@ function createTool(ctx, config) {
       const headroomToAct = Math.max(0, Math.round(bands.actAtTokens - surfaceTokens))
       const headroomToAuto = Math.max(0, Math.round(bands.autoThresholdTokens - surfaceTokens))
       if (band === 'watch') {
-        notes.push(`观察带（已过 ${shortTokens(bands.watchAtTokens)}）：从现在起就要找**闭环点**——任务做到一个段落就存档并压缩，`
-          + `别跳过它继续做。跳过这个闭环点，万一到 ${shortTokens(bands.actAtTokens)} 还没等来新的闭环点，`
+        notes.push(`观察带（已过 ${shortTokens(bands.watchAtTokens)}）：从现在起进入危险区。**用户的新输入如果不属于当前任务**`
+          + '（上一任务可视为已闭环），就把它当作最合适的压缩点：先调用 compact_context（带 memory，'
+          + '把用户的新需求记成下一步第一动作）存档并压缩，再处理新输入（返回 queued 就结束本轮，等唤醒后再处理）；不要等用户提醒，'
+          + '也不要先答用户或等下一轮。当前任务内部的自然闭环点同样要压；'
+          + `跳过闭环点继续做，万一到 ${shortTokens(bands.actAtTokens)} 还没等来新的闭环点，`
           + '就只能在"强行打断任务"和"拖着腐烂的上下文低效工作"之间二选一。')
       }
       if (band === 'act') {
         notes.push(`已过 ${shortTokens(bands.actAtTokens)} 报警线：**立即**按固定清单存档记忆`
-          + '（目标 / 已定决策 / 未完成项 / 关键路径与坑 / 下一步第一动作），然后压缩。'
+          + '（目标 / 已定决策 / 未完成项 / 关键路径与坑 / 下一步第一动作，含用户刚提的新需求），'
+          + '然后调用 compact_context 压缩。用户的新输入不高于压缩优先级（用户明确说先别压除外）：'
+          + '不得先答用户或等下一轮；若返回 queued，就结束本轮等唤醒。'
           + '这个量级上腐烂已经很严重——会开始大面积改错代码、引入 bug，'
           + '继续做下去的损失已经大于打断任务的损失。')
       }

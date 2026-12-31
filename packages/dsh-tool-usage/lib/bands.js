@@ -248,7 +248,16 @@ export function shortTokens(tokens) {
 }
 
 /**
- * 组装每轮注入的那一行。只陈述事实与段位，不给"你该压了"的指令。
+ * 组装每轮注入的那一行。
+ *
+ * healthy 段只陈述事实；watch / act 段带明确的流程要求（2026-12-31 起）：
+ *   · 压缩的优先级不低于用户的新输入，不得以"先答用户、等下一轮"为由拖延；
+ *   · watch 段（危险区）：用户的新输入若不属于当前任务（上一任务可视为已闭环），
+ *     这就是最合适的压缩点——先调 compact_context 存档并压缩，再处理新输入（返回 queued 时等唤醒）；
+ *   · act 段：立即先调 compact_context 存档并压缩，再处理用户输入（用户明确说先别压除外）。
+ *
+ * 以前这两段只写英文的"建议"（不点名工具、不说"先于回答"），实测会被反复推迟；
+ * 措辞必须点名 compact_context 并说清它与用户输入的先后关系。
  * @param view - `{ band, surfaceTokens, window, headroomToAct }`。
  * @param options - `{ percentStep, headroomStep }`。
  * @returns 一行文本。
@@ -262,14 +271,17 @@ export function formatContextLine(view, options = {}) {
   const head = `ctx ~${percent}% of ${shortTokens(view.window)}`
   if (view.band === 'act') {
     // 420K 之上腐烂已经造成实际损害（大面积改错、引入 bug），
-    // 所以这里不再只是"建议"，而是"先存档再压，别再往下做"。
-    return `${head} · past act-line · act: archive memory and compact NOW — rot is already causing bugs`
+    // 所以这里是"先压缩、后处理用户输入"的硬要求，不再是可选建议。
+    return `${head} · past act-line · act: 已过报警线——先调 compact_context（带 memory：`
+      + '目标/已定决策/未完成项/关键路径/下一步第一动作，把用户新需求写进去）存档并压缩，再处理用户输入；'
+      + '用户输入不高于压缩优先级，不得先答用户或等下一轮（用户明确说先别压除外）；返回 queued 就结束本轮等唤醒。'
   }
   const tail = `${shortTokens(headroom)} to act-line`
   if (view.band === 'watch') {
-    // 320K 起：压不压取决于下一个闭环点来不来，所以点明"就在闭环点做"，
-    // 并给出不做的后果（可能被迫在打断任务与带病工作之间二选一）。
-    return `${head} · ${tail} · watch: archive & compact at the next closure point (a later gap may not come)`
+    // 320K 起进入危险区：换新任务的那一刻就是闭环点，先压再答，不把用户输入排在压缩之前。
+    return `${head} · ${tail} · watch: 危险区，找闭环点——用户新输入若不属于当前任务（上一任务已闭环），`
+      + '就视为压缩点：先调 compact_context（带 memory，把用户新需求记成下一步第一动作）存档并压缩，'
+      + '再处理新输入；若返回 queued，就结束本轮等唤醒。别等用户提醒，也别先答用户或等下一轮。'
   }
   return `${head} · ${tail}`
 }
